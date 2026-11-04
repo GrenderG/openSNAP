@@ -322,13 +322,15 @@ def _signup_response(service: SignupService, directory: _Directory, username: st
     )
     if not result.ok:
         return _error_page(result.error_message)
+    if not result.created:
+        return _account_ready('Account ready', f'Welcome back, <b>{result.username}</b>!<br>\n', result, directory)
     return _account_ready(
         'Account ready',
         f'Welcome, <b>{result.username}</b>!<br>\n'
         '<br>\n'
-        'Note down your recovery code and keep it<br>\n'
-        'safe: it sets a new password if you forget<br>\n'
-        'yours.<br>\n',
+        'Write down your recovery code below. It<br>\n'
+        'resets your password and is shown only<br>\n'
+        'once.<br>\n',
         result,
         directory,
     )
@@ -355,24 +357,31 @@ def _recover_response(
         'Password changed',
         f'Welcome back, <b>{result.username}</b>!<br>\n'
         '<br>\n'
-        'Your recovery code has changed. Note down<br>\n'
-        'the new one and keep it safe: the old one<br>\n'
-        'no longer works.<br>\n',
+        'Write down your new recovery code below.<br>\n'
+        'The old one no longer works, and this one<br>\n'
+        'is shown only once.<br>\n',
         result,
         directory,
     )
 
 
 def _account_ready(title: str, body: str, result: SignupResult, directory: _Directory) -> Response:
-    """The logged-in page: `body`, the recovery code, and the ID the browser saves."""
+    """The logged-in page: `body`, a newly issued recovery code, and the ID the browser saves."""
 
+    code_rows = (
+        (
+            f'<tr><td align="center" bgcolor="{RECOVERY_CODE_BACKGROUND}">'
+            f'<font color="{RECOVERY_CODE_COLOR}"><b>{result.recovery_code}</b></font></td></tr>',
+        )
+        if result.recovery_code
+        else ()
+    )
     return html_response(
         _page(
             title,
             body,
             rows=(
-                f'<tr><td align="center" bgcolor="{RECOVERY_CODE_BACKGROUND}">'
-                f'<font color="{RECOVERY_CODE_COLOR}"><b>{result.recovery_code}</b></font></td></tr>',
+                *code_rows,
                 '<tr><td>\n'
                 'Return to the game to save your username<br>\n'
                 'to the memory card.<br>\n'

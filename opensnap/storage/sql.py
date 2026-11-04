@@ -8,17 +8,20 @@ changes the row it clashes with).
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 import json
 import time
 from typing import Any, Protocol
 
 from opensnap.core.accounts import (
+    RECOVERY_CODE_LENGTH,
     Account,
     build_account,
     encode_password_record,
     generate_recovery_code,
     generate_seed,
+    hash_recovery_code,
     open_kage_login_key,
     seal_kage_login_key,
 )
@@ -68,12 +71,14 @@ class SqlAccountStore:
     """Accounts in the shared store.
 
     KAGE login keys are stored encrypted with a key derived from the server
-    secret (see `seal_kage_login_key`).
+    secret (see `seal_kage_login_key`); recovery codes are stored hashed (see
+    `hash_recovery_code`).
     """
 
     def __init__(self, connection: SqlConnection, *, server_secret: str) -> None:
         self._connection = connection
         self._server_secret = server_secret
+        self._hash_plaintext_recovery_codes()
 
     def get_by_name(self, username: str) -> Account | None:
         return self._account_from_row(
@@ -101,33 +106,49 @@ class SqlAccountStore:
         try:
             user_id = self._connection.insert(
                 'INSERT INTO users (username, password, seed, team, recovery_code) VALUES (?, ?, ?, ?, ?)',
-                (username, password_record, seed, '', recovery_code),
+                (username, password_record, seed, '', hash_recovery_code(recovery_code)),
                 key='user_id',
             )
         except self._connection.integrity_error as exc:
             raise DuplicateAccountError(username) from exc
-        return build_account(
-            user_id=user_id,
-            username=username,
-            password_record=password_record,
-            seed=seed,
-            team='',
-            recovery_code=recovery_code,
+        account = build_account(
+            user_id=user_id, username=username, password_record=password_record, seed=seed, team=''
         )
+        return replace(account, recovery_code=recovery_code)
 
     def recover(self, username: str, recovery_code: str, password: str) -> Account | None:
         account = self.get_by_name(username)
         if account is None:
             return None
         new_code = generate_recovery_code()
+        new_hash = hash_recovery_code(new_code)
         # Matching the old code in the update lets only one of two concurrent recoveries change the account.
         self._connection.execute(
             'UPDATE users SET password = ?, recovery_code = ?, kage_login_key = NULL '
             'WHERE user_id = ? AND recovery_code = ?',
-            (encode_password_record(password, account.seed), new_code, account.user_id, recovery_code),
+            (
+                encode_password_record(password, account.seed),
+                new_hash,
+                account.user_id,
+                hash_recovery_code(recovery_code),
+            ),
         )
-        recovered = self.get_by_id(account.user_id)
-        return recovered if recovered is not None and recovered.recovery_code == new_code else None
+        row = self._connection.query_one(
+            f'SELECT {_ACCOUNT_COLUMNS}, recovery_code FROM users WHERE user_id = ?', (account.user_id,)
+        )
+        if row is None or row['recovery_code'] != new_hash:
+            return None
+        return replace(self._account_from_row(row), recovery_code=new_code)
+
+    def _hash_plaintext_recovery_codes(self) -> None:
+        # Stores created before codes were hashed hold them as plain text.
+        for row in self._connection.query_all(
+            'SELECT user_id, recovery_code FROM users WHERE LENGTH(recovery_code) = ?', (RECOVERY_CODE_LENGTH,)
+        ):
+            self._connection.execute(
+                'UPDATE users SET recovery_code = ? WHERE user_id = ? AND recovery_code = ?',
+                (hash_recovery_code(str(row['recovery_code'])), row['user_id'], row['recovery_code']),
+            )
 
     def _account_from_row(self, row: Row | None) -> Account | None:
         if row is None:
@@ -140,11 +161,10 @@ class SqlAccountStore:
             seed=str(row['seed']),
             team=str(row['team']),
             kage_login_key=open_kage_login_key(self._server_secret, username, row['kage_login_key']),
-            recovery_code=str(row['recovery_code']),
         )
 
 
-_ACCOUNT_COLUMNS = 'user_id, username, password, seed, team, kage_login_key, recovery_code'
+_ACCOUNT_COLUMNS = 'user_id, username, password, seed, team, kage_login_key'
 
 
 class SqlSessionHandoffStore:

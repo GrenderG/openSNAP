@@ -30,8 +30,8 @@ class Account:
     # The password as typed in a KAGE-SDK game, which decrypts its bootstrap
     # login reply (`0x2d`) with it; empty until stored by a signup-page login.
     kage_login_key: bytes = b''
-    # Sets a new password on the signup page's recovery form. Kept readable
-    # because every signup-page login shows it again.
+    # Sets a new password on the signup page's recovery form. Only its hash is
+    # stored, so this is set only on the account a creation or recovery returns.
     recovery_code: str = ''
 
     @property
@@ -49,7 +49,6 @@ def build_account(
     seed: str,
     team: str,
     kage_login_key: bytes = b'',
-    recovery_code: str = '',
 ) -> Account:
     """Build account model from serialized storage fields."""
 
@@ -62,7 +61,6 @@ def build_account(
         seed=seed,
         team=team,
         kage_login_key=kage_login_key,
-        recovery_code=recovery_code,
     )
 
 
@@ -70,6 +68,16 @@ def generate_recovery_code() -> str:
     """Return a new random recovery code."""
 
     return ''.join(secrets.choice(RECOVERY_CODE_ALPHABET) for _ in range(RECOVERY_CODE_LENGTH))
+
+
+def hash_recovery_code(recovery_code: str) -> str:
+    """Return the stored form of a recovery code.
+
+    A code is random with about 62 bits of entropy, so a plain SHA-256 cannot
+    be reversed by guessing and needs no salt or slow key derivation.
+    """
+
+    return hashlib.sha256(recovery_code.encode('utf-8')).hexdigest()
 
 
 def generate_seed() -> str:

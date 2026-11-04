@@ -1,5 +1,6 @@
 """Web service route tests."""
 
+import re
 import os
 import tempfile
 import unittest
@@ -211,14 +212,12 @@ class WebRouteTests(unittest.TestCase):
         self.assertIn('action="create_id.html"', text)
         self.assertIn('type="submit"', text)
 
-    def test_logged_in_page_shows_the_account_recovery_code(self) -> None:
-        storage = create_storage(default_app_config())
-        self.addCleanup(storage.close)
-        code = storage.accounts.get_by_name('test').recovery_code
-        text = self._client.post('/amweb/create_id.html', data={'username': 'test', 'password': '1111'}).get_data(as_text=True)
-        self.assertIn(f'<td align="center" bgcolor="#000000"><font color="#FFFFFF"><b>{code}</b></font></td>', text)
+    def test_only_account_creation_shows_the_recovery_code(self) -> None:
         text = self._client.post('/amweb/create_id.html', data={'username': 'newuser', 'password': '1111'}).get_data(as_text=True)
-        self.assertIn(storage.accounts.get_by_name('newuser').recovery_code, text)
+        self.assertRegex(text, r'<td align="center" bgcolor="#000000"><font color="#FFFFFF"><b>[A-Z0-9]{12}</b></font></td>')
+        text = self._client.post('/amweb/create_id.html', data={'username': 'newuser', 'password': '1111'}).get_data(as_text=True)
+        self.assertIn('Welcome back, <b>newuser</b>!', text)
+        self.assertNotIn('bgcolor="#000000"', text)
 
     def test_signup_form_has_a_recover_account_form_beside_it(self) -> None:
         for directory in ('/amweb/', '/ftpublicbeta/reg/', '/'):
@@ -237,14 +236,14 @@ class WebRouteTests(unittest.TestCase):
     def test_recovery_sets_a_new_password_and_logs_in(self) -> None:
         storage = create_storage(default_app_config())
         self.addCleanup(storage.close)
-        code = storage.accounts.get_by_name('test').recovery_code
-        form = {'username': 'test', 'recovery_code': code.lower(), 'password': 'newpw'}
+        code = storage.accounts.create_user('rescued', '1111').recovery_code
+        form = {'username': 'rescued', 'recovery_code': code.lower(), 'password': 'newpw'}
         text = self._client.post('/ftpublicbeta/reg/recover_id.html', data=form).get_data(as_text=True)
-        account = storage.accounts.get_by_name('test')
+        account = storage.accounts.get_by_name('rescued')
         self.assertIn('Password changed', text)
-        self.assertIn(f'<b>{account.recovery_code}</b>', text)
-        self.assertNotEqual(account.recovery_code, code)
-        self.assertTrue(text.endswith('<!--INPUT-IDS-->test<!--INPUT-IDE-->\n'))
+        new_code = re.search(r'<b>([A-Z0-9]{12})</b>', text).group(1)
+        self.assertNotEqual(new_code, code)
+        self.assertTrue(text.endswith('<!--INPUT-IDS-->rescued<!--INPUT-IDE-->\n'))
         self.assertTrue(verify_password(account, 'newpw'))
         # A KAGE prefix stores the new password as the KAGE login key, as a login there does.
         self.assertEqual(account.kage_login_key, b'newpw')

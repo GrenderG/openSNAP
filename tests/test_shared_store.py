@@ -55,7 +55,8 @@ class SharedStoreContract:
         accounts = self.storage.accounts
         created = accounts.create_user('alice', 'secret')
         self.assertRegex(created.recovery_code, r'^[A-Z0-9]{12}$')
-        self.assertEqual(accounts.get_by_name('alice').recovery_code, created.recovery_code)
+        # Only the code's hash is stored, so a loaded account has none.
+        self.assertEqual(accounts.get_by_name('alice').recovery_code, '')
         accounts.set_kage_login_key(created, b'secret')
 
         wrong = 'A' * 12 if created.recovery_code != 'A' * 12 else 'B' * 12
@@ -67,11 +68,11 @@ class SharedStoreContract:
         self.assertNotEqual(recovered.recovery_code, created.recovery_code)
         self.assertEqual(recovered.seed, created.seed)
         self.assertEqual(recovered.kage_login_key, b'')
-        stored = accounts.get_by_name('alice')
-        self.assertTrue(verify_password(stored, 'other'))
-        self.assertEqual(stored.recovery_code, recovered.recovery_code)
-        # The old code is spent.
+        self.assertRegex(recovered.recovery_code, r'^[A-Z0-9]{12}$')
+        self.assertTrue(verify_password(accounts.get_by_name('alice'), 'other'))
+        # The old code is spent; the new one works.
         self.assertIsNone(accounts.recover('alice', created.recovery_code, 'third'))
+        self.assertIsNotNone(accounts.recover('alice', recovered.recovery_code, 'third'))
 
     def test_handoffs_are_issued_replaced_and_removed(self) -> None:
         handoffs = self.storage.handoffs
