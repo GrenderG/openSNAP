@@ -16,10 +16,9 @@ def create_web_app(config: WebServerConfig | None = None) -> Flask:
     web_config = config or default_web_server_config()
     modules = select_web_modules(web_config.game_plugin)
     storage = create_storage(default_app_config())
-    dispatcher = WebhookDispatcher.from_env()
     app = Flask(__name__)
     for module in modules:
-        app.register_blueprint(module.blueprint(storage, dispatcher))
+        app.register_blueprint(module.blueprint(storage, WebhookDispatcher.from_env(module.name)))
 
     @app.errorhandler(404)
     def unknown_route(_error: Exception) -> Response:

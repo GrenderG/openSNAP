@@ -30,17 +30,16 @@ def main() -> None:
 
     config = default_app_config()
     storage = create_storage(config)
-    dispatcher = WebhookDispatcher.from_env()
     titles: dict[int, TitleService] = {}
     stamped_builds: dict[bytes, TitleService] = {}
     _add_title(
         titles, (monsterhunter.APP_BUILD_NA, monsterhunter.APP_BUILD_EU), 'Monster Hunter',
-        lambda: _monster_hunter_service(config, storage, MONSTER_HUNTER_NA, dispatcher, flows=None),
+        lambda: _monster_hunter_service(config, storage, MONSTER_HUNTER_NA, flows=None),
     )
     _add_title(
         stamped_builds, (monsterhunter.NA_PUBLIC_BETA_VERSION,), 'Monster Hunter NA public beta',
         lambda: _monster_hunter_service(
-            config, storage, MONSTER_HUNTER_NA_BETA, dispatcher, flows=monsterhunter.AppFlowTracker()
+            config, storage, MONSTER_HUNTER_NA_BETA, flows=monsterhunter.AppFlowTracker()
         ),
     )
     _add_title(titles, (outbreak.APP_BUILD,), 'Resident Evil Outbreak', lambda: _outbreak_service(storage))
@@ -86,7 +85,6 @@ def _monster_hunter_service(
     config: AppConfig,
     storage: StorageBundle,
     profile: MonsterHunterProfile,
-    dispatcher: WebhookDispatcher,
     *,
     flows: monsterhunter.AppFlowTracker | None,
 ) -> monsterhunter.AppService:
@@ -95,8 +93,11 @@ def _monster_hunter_service(
     Only the NA public beta tracks its APP flow (`flows`); retail builds name
     each connection kind with its first request.
 
-    Each announces its Market day and Event quest when the date changes.
+    Each announces its Market day and Event quest when the date changes, to its
+    own webhook (`OPENSNAP_WEBHOOK_URL_<profile identifier in capitals>`).
     """
+
+    dispatcher = WebhookDispatcher.from_env(profile.identifier)
 
     service = monsterhunter.AppService(
         config=monsterhunter.read_app_service_config(config, profile),

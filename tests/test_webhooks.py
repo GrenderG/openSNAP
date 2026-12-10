@@ -4,12 +4,13 @@ from dataclasses import replace
 from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
 import queue
 import tempfile
 import threading
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from opensnap.config import StorageConfig, default_app_config
 from opensnap.plugins.automodellista.webhooks import AutoModellistaWebhooks
@@ -65,6 +66,12 @@ class WebhookDispatcherTests(unittest.TestCase):
         dispatcher.send(EVENT)
         self.assertFalse(dispatcher.enabled)
         self.assertEqual(threading.active_count(), threads)
+
+    def test_each_game_uses_only_its_own_url(self) -> None:
+        with patch.dict(os.environ, {'OPENSNAP_WEBHOOK_URL_AUTOMODELLISTA_BETA1': self.url}):
+            os.environ.pop('OPENSNAP_WEBHOOK_URL_AUTOMODELLISTA', None)
+            self.assertTrue(WebhookDispatcher.from_env('automodellista_beta1').enabled)
+            self.assertFalse(WebhookDispatcher.from_env('automodellista').enabled)
 
     def test_unknown_format_is_rejected(self) -> None:
         with self.assertRaises(ValueError):

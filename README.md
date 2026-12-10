@@ -334,7 +334,7 @@ Behaviour:
 
 ## Webhooks
 
-Announcements posted to one webhook, for example a Discord channel's:
+Announcements posted to each game's own webhook, for example a Discord channel's:
 
 - Every game server: it has started.
 - Monster Hunter (Capcom APP): the Market day and the Event quest, at each date change.
@@ -343,7 +343,9 @@ Announcements posted to one webhook, for example a Discord channel's:
 
 Settings:
 
-- `OPENSNAP_WEBHOOK_URL`: the webhook URL; empty (default) disables announcements.
+- `OPENSNAP_WEBHOOK_URL_<GAME>`: that game's webhook URL; `<GAME>` is its plugin name in capitals, e.g.
+  `OPENSNAP_WEBHOOK_URL_AUTOMODELLISTA_BETA1` or `OPENSNAP_WEBHOOK_URL_MONSTERHUNTER_NA_BETA`. A game without one
+  (the default) posts nothing.
 - `OPENSNAP_WEBHOOK_FORMAT`: `discord` (default, `{"content": ...}`) or `json` (`{"game", "event", "content",
   "data"}`) for any other consumer.
 

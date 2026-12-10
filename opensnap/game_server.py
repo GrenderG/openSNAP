@@ -20,7 +20,7 @@ def main() -> None:
 
     config = default_app_config()
     plugin = create_game_plugin(config.server.game_plugin)
-    plugin.attach_webhooks(WebhookDispatcher.from_env())
+    plugin.attach_webhooks(WebhookDispatcher.from_env(plugin.name))
     engine = SnapProtocolEngine(config=config, plugin=plugin, role='game')
     server = SnapUdpServer(
         config=config.server.game,

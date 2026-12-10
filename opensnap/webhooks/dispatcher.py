@@ -54,11 +54,15 @@ class WebhookDispatcher:
             threading.Thread(target=self._run, name='webhooks', daemon=True).start()
 
     @classmethod
-    def from_env(cls) -> 'WebhookDispatcher':
-        """Build from `OPENSNAP_WEBHOOK_URL` (empty disables) and `OPENSNAP_WEBHOOK_FORMAT`."""
+    def from_env(cls, game: str) -> 'WebhookDispatcher':
+        """Build one game's dispatcher from the environment.
+
+        The URL is `OPENSNAP_WEBHOOK_URL_<GAME>` (e.g. `..._AUTOMODELLISTA_BETA1`);
+        unset or empty disables it, so no two games ever share a channel by default.
+        """
 
         return cls(
-            os.getenv('OPENSNAP_WEBHOOK_URL', '').strip(),
+            os.getenv(f'OPENSNAP_WEBHOOK_URL_{game.upper()}', '').strip(),
             os.getenv('OPENSNAP_WEBHOOK_FORMAT', '').strip().lower() or FORMAT_DISCORD,
         )
 
