@@ -245,6 +245,7 @@ TLES_527.07
 amus_bin/
 ambeta1_bin/
 etc/experiments/
+etc/automodellista_beta1/
 AFSPacker/
 
 # Files from https://github.com/flyinghead/kage_server/ used for debugging / comparison.
