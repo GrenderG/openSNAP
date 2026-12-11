@@ -20,4 +20,4 @@ class GameWebhooks:
         self._dispatcher.send(WebhookEvent(game=self.game, kind=kind, content=content, data=data))
 
     def server_started(self) -> None:
-        self.emit('server_started', f'>>> *The {self.game} server has been started.*')
+        self.emit('server_started', '>>> *The server has been started.*')
