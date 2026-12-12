@@ -359,6 +359,42 @@ class MonsterHunterFlowTests(unittest.TestCase):
             reply.payload[12 + index * record_size:28 + index * record_size].rstrip(b'\0') for index in range(count)
         ]
 
+    town_profile_flags = FLAG_RELIABLE
+
+    def test_profile_updates_are_reliable_in_a_town_only(self) -> None:
+        # A quest host seats a guest only from its "joined" profile, sent once.
+        def copies(messages: list[SnapMessage]) -> list[tuple[int, int]]:
+            return [(message.session_id, message.type_flags) for message in messages
+                    if message.command == commands.CMD_CHANGE_USER_PROPERTY]
+
+        self._town_with_residents()
+        host, guest, _ = self.players
+        self.assertEqual(copies(self._publish(guest, self._profile(5))),
+                         [(host[1], FLAG_ROOM | FLAG_RESPONSE | self.town_profile_flags)])
+
+        # A resend in a quest room could arrive once its members run `game.bin`.
+        quest_id = self._create(host, QUEST_RULES)
+        self._join(guest, quest_id)
+        self.assertEqual(copies(self._publish(host, self._profile(6))),
+                         [(guest[1], FLAG_ROOM | FLAG_RESPONSE)])
+
+    def test_chat_relays_are_reliable_in_a_town_only(self) -> None:
+        def relays(player: tuple[Endpoint, int], flags: int) -> list[tuple[int, int]]:
+            return [(message.session_id, message.type_flags)
+                    for message in self._send(player, commands.CMD_SEND, b'hello', flags | FLAG_RELAY | FLAG_RELIABLE)
+                    if message.command == commands.CMD_SEND]
+
+        self._town_with_residents()
+        host, guest, _ = self.players
+        room_relay = FLAG_ROOM | FLAG_RELAY | FLAG_RESPONSE
+        self.assertEqual(relays(guest, FLAG_ROOM), [(host[1], room_relay | FLAG_RELIABLE)])
+        self.assertEqual(relays(guest, FLAG_CHANNEL_BITS),
+                         [(host[1], FLAG_LOBBY | FLAG_RELAY | FLAG_RESPONSE | FLAG_RELIABLE)])
+
+        quest_id = self._create(host, QUEST_RULES)
+        self._join(guest, quest_id)
+        self.assertEqual(relays(guest, FLAG_ROOM), [(host[1], room_relay)])
+
     def test_new_login_from_the_same_endpoint_ends_the_old_session(self) -> None:
         # A console that crashed logs in again (here with another account) from
         # the same address and port; its old hunter must leave the Area.
@@ -1170,6 +1206,8 @@ class MonsterHunterNaBetaFlowTests(MonsterHunterFlowTests):
     """The whole release flow with the NA public beta's 216-byte profiles (departure state at `+213/+215`)."""
 
     plugin_class = MonsterHunterNaBetaPlugin
+    # The beta would seat a guest twice from a profile delivered twice.
+    town_profile_flags = 0
 
     def test_silent_sessions_end_after_their_idle_limit(self) -> None:
         # The beta lobby sends no keepalive: only a started quest has a limit.

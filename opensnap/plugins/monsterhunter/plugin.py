@@ -148,6 +148,8 @@ class MonsterHunterPlugin(GamePlugin):
         SnapTitle(title_code=0xCA0E, footer_marker=FOOTER_MARKER, name='Monster Hunter EU'),
     )
     companion_app = 'capcom'
+    # Added to the profile copies a Town gets (`_handle_change_user_property`).
+    town_profile_flags = FLAG_RELIABLE
 
     def __init__(self, profile: MonsterHunterProfile = MONSTER_HUNTER_NA) -> None:
         self.profile = profile
@@ -636,19 +638,27 @@ class MonsterHunterPlugin(GamePlugin):
         Relays carry the sender session id in the header: the `lobby.bin`
         consumers identify the sender from callback info `+8`
         (`0x0061a03c`, `0x0061a240`).
+
+        Town chat is reliable, as the client sends it: an unreliable line is
+        dropped when lost or overtaken, and the chat slot is picked without
+        the reliable bit (`0x002026a0`). A Town packet cannot reach a member in
+        `game.bin`: a departing one waits for its Town leave result
+        (`0x0061ce10`, `0x00611ab0`), reliable and delivered in order after it.
         """
 
         session = resolve_session(context, message, _LOGGER)
         if session is None:
             return []
 
+        room = context.rooms.get(session.room_id)
+        chat_reliable = FLAG_RELIABLE if room is not None and room.rules & TOWN_RULES_FLAG else 0
         callback_flags = message.type_flags & RELAY_CONTEXT_MASK
         if callback_flags in (TYPE_LOBBY_RELAY, TYPE_LOBBY_RELAY_REQUEST):
             ack_flags = FLAG_CHANNEL_BITS | FLAG_RESPONSE
-            relay_flags = TYPE_LOBBY_RELAY | FLAG_RESPONSE
+            relay_flags = TYPE_LOBBY_RELAY | FLAG_RESPONSE | chat_reliable
         elif callback_flags == TYPE_ROOM_RELAY:
             ack_flags = FLAG_ROOM | FLAG_RESPONSE
-            relay_flags = TYPE_ROOM_RELAY | FLAG_RESPONSE
+            relay_flags = TYPE_ROOM_RELAY | FLAG_RESPONSE | chat_reliable
         else:
             ack_flags = FLAG_ROOM | FLAG_RESPONSE
             relay_flags = message.type_flags & ~FLAG_MULTI
@@ -748,6 +758,17 @@ class MonsterHunterPlugin(GamePlugin):
         that reads `session_id, length, profile[length]` and updates only a
         member of its member table (`0x0060f4e0`). A hunter away on a quest
         has been dropped by its Town at its leave, so only its room hears it.
+
+        Town copies are reliable (`town_profile_flags`). A quest host seats a
+        guest only from its "joined" profile (`+137` 3: `0x0060f010` ->
+        `0x0060fa80` -> event 31 `0x0060b350`), which is published once, so a
+        lost copy leaves that guest behind at the departure; a posted quest is
+        added the same way (`+137` 1: `0x0060edd0`). Dispatch reads no reliable
+        bit for this command (`0x002025e0`). The client can hand over a resent
+        packet twice in a row (`0x00209a00`); the second copy changes nothing,
+        as it equals the stored row (`0x0060f574`, EU `0x005bcbe4`). Quest room
+        copies stay unreliable: the host publishes just before the `STAT` that
+        starts the quest, and a resend could reach the members in `game.bin`.
         """
 
         session = resolve_session(context, message, _LOGGER)
@@ -766,7 +787,7 @@ class MonsterHunterPlugin(GamePlugin):
                 payload=lambda member: (
                     struct.pack('>2L', session.session_id, len(profile)) + self._profile_for(member, profile)
                 ),
-                type_flags=FLAG_ROOM | FLAG_RESPONSE,
+                type_flags=FLAG_ROOM | FLAG_RESPONSE | (self.town_profile_flags if room.rules & TOWN_RULES_FLAG else 0),
             )
         return [
             self._result(context, message, session, GameTags.RESULT, RESULT_WRAPPER_STATUS_OK, FLAG_ROOM)
@@ -1001,7 +1022,8 @@ class MonsterHunterPlugin(GamePlugin):
         unreliable packet that is lost or arrives after a newer one
         (`0x001fe88c..0x001fe8c4`); a reliable one is ACKed on receipt
         (`0x001fe83c`), delivered in order, and dispatched to the same slot,
-        since dispatch (`0x00201d68`) never reads bits `0x8000`/`0x4000`.
+        since dispatch (`0x00201d68`) reads bit `0x8000` only for `CMD_SEND`,
+        `CMD_SEND_TARGET` and one result (`0x002034f4`).
         Leaves are reliable too, so one cannot overtake a join held behind a gap.
         """
 

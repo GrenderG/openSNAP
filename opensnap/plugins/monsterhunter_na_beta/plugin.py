@@ -30,6 +30,11 @@ class MonsterHunterNaBetaPlugin(MonsterHunterPlugin):
     name = MONSTER_HUNTER_NA_BETA.identifier
     # `kkLoginClient` call `0x005bbbf4`: the release's title code and footer.
     snap_titles = (SnapTitle(title_code=0xCA03, footer_marker=FOOTER_MARKER, name='Monster Hunter NA public beta'),)
+    # The release ignores a profile delivered twice; the beta seats a "joined"
+    # guest again without comparing (`0x005b06b0` -> `0x005aff80`, then
+    # `0x005afb50` -> `0x006393f0`) and lists a posted quest again
+    # (`0x005afdb0`). Its copies stay unreliable, so they are never resent.
+    town_profile_flags = 0
 
     def __init__(self) -> None:
         super().__init__(MONSTER_HUNTER_NA_BETA)
