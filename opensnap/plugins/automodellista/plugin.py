@@ -1,5 +1,6 @@
 """Auto Modellista game plugin."""
 
+from collections.abc import Collection
 from dataclasses import replace
 import logging
 import struct
@@ -74,12 +75,18 @@ class AutoModellistaPlugin(GamePlugin):
     # joiner without a duplicate check (0x002a07e8..0x002a0850), so the
     # callback is never sent twice under new sequences.
     room_callback_flags = FLAG_ROOM | FLAG_RESPONSE | FLAG_RELIABLE
+    lobby_chat_flags = TYPE_LOBBY_RELAY | FLAG_RESPONSE
+    room_chat_flags = TYPE_ROOM_RELAY | FLAG_RESPONSE
 
     def __init__(self) -> None:
         self._room_game_states: dict[int, RoomGameState] = {}
         # Track which post-game packet families each room member has reported
         # for the current game. Keys are room_id -> {session_id: bitmask}.
         self._post_game_reports: dict[int, dict[int, PostGameReportMask]] = {}
+        # Rooms whose race started (`0x8001`). Unlike the post-game state, a
+        # member leaving does not clear it: the others are still racing. Every
+        # way out of a race leaves the room, so it holds until the room closes.
+        self._started_rooms: set[int] = set()
 
     def register_handlers(self, router: CommandRouter, context: HandlerContext) -> None:
         """Register plugin handlers."""
@@ -105,6 +112,7 @@ class AutoModellistaPlugin(GamePlugin):
         for room_id in self._room_game_states.keys() | self._post_game_reports.keys():
             if context.rooms.get(room_id) is None:
                 self._reset_post_game_state(room_id)
+        self._started_rooms = {room_id for room_id in self._started_rooms if context.rooms.get(room_id) is not None}
         return []
 
     def on_session_timeout(self, context: HandlerContext, session: Session) -> list[SnapMessage]:
@@ -582,7 +590,9 @@ class AutoModellistaPlugin(GamePlugin):
                 context,
                 session.lobby_id,
                 chat_payload,
+                type_flags=self.lobby_chat_flags,
                 exclude_session_id=session.session_id,
+                exclude_room_ids=self._started_rooms,
             )
             if suppress_sender_ack:
                 return chats
@@ -600,6 +610,7 @@ class AutoModellistaPlugin(GamePlugin):
                 context,
                 session.room_id,
                 chat_payload,
+                type_flags=self.room_chat_flags,
                 exclude_session_id=session.session_id,
             )
             if suppress_sender_ack:
@@ -717,6 +728,7 @@ class AutoModellistaPlugin(GamePlugin):
             return []
 
         if tag is GameTags.GAME_START:
+            self._started_rooms.add(room_id)
             self._reset_post_game_state(room_id)
             self._room_game_states[room_id] = RoomGameState.SYNC_STARTED
             return []
@@ -971,9 +983,16 @@ def _broadcast_lobby_chat(
     context: HandlerContext,
     lobby_id: int,
     payload: bytes,
+    type_flags: int,
     exclude_session_id: int | None = None,
+    exclude_room_ids: Collection[int] = (),
 ) -> list[SnapMessage]:
-    """Create one lobby chat callback packet per lobby member."""
+    """Create one lobby chat callback packet per lobby member.
+
+    Members keep their lobby while in a room. Those in a started race are left
+    out: race loading (`create_car_common` 0x001ca520) reuses the memory of the
+    chat log that `kkTextChatCallBack` (0x002a0a20) would still append to.
+    """
 
     if lobby_id <= 0:
         return []
@@ -982,11 +1001,13 @@ def _broadcast_lobby_chat(
     for member in context.sessions.list_lobby_members(lobby_id):
         if exclude_session_id is not None and member.session_id == exclude_session_id:
             continue
+        if member.room_id in exclude_room_ids:
+            continue
         messages.append(
             context.direct(
                 endpoint=member.endpoint,
                 session_id=member.session_id,
-                type_flags=TYPE_LOBBY_RELAY | FLAG_RESPONSE,
+                type_flags=type_flags,
                 command=commands.CMD_SEND,
                 payload=payload,
                 acknowledge_number=ack_for_session(member),
@@ -999,6 +1020,7 @@ def _broadcast_room_chat(
     context: HandlerContext,
     room_id: int,
     payload: bytes,
+    type_flags: int,
     exclude_session_id: int | None = None,
 ) -> list[SnapMessage]:
     """Create one room chat callback packet per room member."""
@@ -1014,7 +1036,7 @@ def _broadcast_room_chat(
             context.direct(
                 endpoint=member.endpoint,
                 session_id=member.session_id,
-                type_flags=TYPE_ROOM_RELAY | FLAG_RESPONSE,
+                type_flags=type_flags,
                 command=commands.CMD_SEND,
                 payload=payload,
                 acknowledge_number=ack_for_session(member),

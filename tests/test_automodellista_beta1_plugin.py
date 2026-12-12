@@ -11,7 +11,9 @@ from opensnap.plugins.automodellista_beta1 import AutoModellistaBeta1Plugin
 from opensnap.protocol import commands
 from opensnap.protocol.constants import (
     FLAG_CHANNEL_BITS,
+    FLAG_LOBBY,
     FLAG_MULTI,
+    FLAG_RELAY,
     FLAG_RELIABLE,
     FLAG_RESPONSE,
     FLAG_ROOM,
@@ -366,6 +368,29 @@ class AutoModellistaBeta1PluginTests(unittest.TestCase):
             message for message in host_messages if message.command == commands.CMD_QUERY_ATTRIBUTE
         )
         self.assertEqual(host_user_callback.payload, struct.pack('>L4sL', room_id, b'USER', 1))
+
+    def test_chat_relays_carry_no_stale_ack_and_room_chat_is_reliable(self) -> None:
+        # Room chat carries the host's notice that it closed the room.
+        endpoints = [Endpoint(host='127.0.0.1', port=51141), Endpoint(host='127.0.0.2', port=51142)]
+        host, guest = (_create_session_via_login(self._engine, endpoint, 'test') for endpoint in endpoints)
+        for endpoint, session_id in zip(endpoints, (host, guest)):
+            _join_lobby(self._engine, endpoint, session_id, lobby_id=1, sequence=1)
+        room_id = _create_room(self._engine, endpoints[0], host, sequence=2, room_name='beta1 room')
+        _join_room(self._engine, endpoints[1], guest, room_id=room_id, sequence=2)
+
+        for sequence, channel, expected in (
+            (3, FLAG_ROOM, FLAG_ROOM | FLAG_RELAY | FLAG_RELIABLE),
+            (4, FLAG_CHANNEL_BITS, FLAG_LOBBY | FLAG_RELAY),
+        ):
+            request = SnapMessage(
+                endpoint=endpoints[0], type_flags=channel | FLAG_RELAY | FLAG_RELIABLE, packet_number=0,
+                command=commands.CMD_SEND, session_id=host, sequence_number=sequence, acknowledge_number=0,
+                payload=b'\x04testhello',
+            )
+            result = self._engine.handle_datagram(self._engine.encode_messages([request]), endpoints[0])
+            self.assertFalse(result.errors)
+            self.assertEqual([(message.session_id, message.type_flags) for message in result.messages
+                              if message.command == commands.CMD_SEND], [(guest, expected)])
 
     def test_silent_sessions_get_one_reliable_keepalive_per_silence(self) -> None:
         now = [1000.0]

@@ -25,6 +25,8 @@ from opensnap.protocol.constants import (
     FLAG_RESPONSE,
     FLAG_ROOM,
     FOOTER_MARKER_KAGE,
+    TYPE_LOBBY_RELAY,
+    TYPE_ROOM_RELAY,
 )
 from opensnap.protocol.fields import get_len_prefixed_string, get_u16, get_u32
 from opensnap.protocol.models import (
@@ -64,6 +66,11 @@ class AutoModellistaBeta1Plugin(AutoModellistaPlugin):
     # callbacks reach the same slots, and the framed link folds a pending
     # ACK into them instead.
     room_callback_flags = FLAG_ROOM | FLAG_RELIABLE
+    # Chat without `0x4000` for the same reason. Room chat is also reliable: it
+    # carries the host's notice that it closed the room (0x002cbe60), and
+    # dispatch picks the chat slot without reading `0x8000` (0x002e7f38).
+    lobby_chat_flags = TYPE_LOBBY_RELAY
+    room_chat_flags = TYPE_ROOM_RELAY | FLAG_RELIABLE
     # Beta1 merges every datagram waiting at one poll into a single buffer and
     # drops what follows a leading bare ACK (`CopyDataToBuf` 0x002ed400,
     # `kkReceiveExtentCheck` 0x002ec080), and a non-matching ACK stops it

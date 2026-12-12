@@ -816,6 +816,44 @@ class EngineFlowTests(unittest.TestCase):
         self.assertEqual(chat_endpoints, {endpoint_two})
         self.assertEqual(chat_messages[0].payload, chat_request.payload)
 
+    def test_lobby_chat_skips_players_in_a_started_race(self) -> None:
+        # Race loading reuses the memory of the client's chat log.
+        engine = SnapProtocolEngine(config=self._config, plugin=AutoModellistaPlugin())
+        endpoints = [Endpoint(host=f'127.0.0.{index}', port=50030 + index) for index in range(1, 5)]
+        sessions = [_create_session_via_login(engine, endpoint, 'test') for endpoint in endpoints]
+        for endpoint, session_id in zip(endpoints, sessions):
+            _join_lobby(engine, endpoint, session_id, lobby_id=1, sequence=3)
+
+        def send(player: int, type_flags: int, command: int, payload: bytes, sequence: int) -> list[SnapMessage]:
+            result = engine.handle_datagram(_encode(SnapMessage(
+                endpoint=endpoints[player], type_flags=type_flags, packet_number=0, command=command,
+                session_id=sessions[player], sequence_number=sequence, acknowledge_number=0, payload=payload,
+            )), endpoints[player])
+            self.assertFalse(result.errors)
+            return result.messages
+
+        def chat_reaches(sequence: int) -> list[int]:
+            messages = send(3, FLAG_RELAY | FLAG_LOBBY | FLAG_ROOM, commands.CMD_SEND, b'\x04testhello', sequence)
+            return [sessions.index(message.session_id) for message in messages if message.command == commands.CMD_SEND]
+
+        room_id = _create_room(engine, endpoints[0], sessions[0], sequence=4, room_name='race')
+        for player in (1, 2):
+            _join_room(engine, endpoints[player], sessions[player], room_id=room_id, sequence=4)
+        self.assertEqual(chat_reaches(4), [0, 1, 2])  # Waiting in the room.
+
+        send(0, FLAG_ROOM, commands.CMD_SEND, b'\x80\x01', 5)
+        self.assertEqual(chat_reaches(5), [])
+
+        # One player leaving does not end the race for the others.
+        send(2, FLAG_ROOM, commands.CMD_LEAVE, b'', 5)
+        self.assertEqual(chat_reaches(6), [2])
+
+        # Everyone back in the lobby, then a new room that has not started.
+        for player in (1, 0):
+            send(player, FLAG_ROOM, commands.CMD_LEAVE, b'', 6)
+        _create_room(engine, endpoints[0], sessions[0], sequence=5, room_name='next')
+        self.assertEqual(chat_reaches(7), [0, 1, 2])
+
     def test_room_join_notifies_existing_members(self) -> None:
         config = self._config
         engine = SnapProtocolEngine(config=config, plugin=AutoModellistaPlugin())
