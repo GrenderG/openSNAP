@@ -125,6 +125,10 @@ class OutbreakPlugin(GamePlugin):
     name = 'outbreak'
     snap_titles = (SnapTitle(title_code=TITLE_CODE, footer_marker=FOOTER_MARKER, name='Resident Evil Outbreak NA'),)
     companion_app = 'capcom'
+    # The client appends `seq >= expected` without deduplication and drains
+    # every matching node in one pass (`0x001dc7b8`/`0x001e7a40`), so resending
+    # behind a gap delivers twice.
+    retransmit_oldest_only = True
     webhooks_class = OutbreakWebhooks
     webhooks: OutbreakWebhooks
     # The status a client reports once it is back in the lobby.
@@ -415,7 +419,16 @@ class OutbreakPlugin(GamePlugin):
     # Players.
 
     def _handle_change_user_property(self, context: HandlerContext, message: SnapMessage) -> list[SnapMessage]:
-        """Store the profile and publish `sid, length, profile` to the room (slot 10, `0x00583ab0`)."""
+        """Store the profile and publish `sid, length, profile` to the room (slot 10, `0x00583ab0`).
+
+        The copies are reliable: the results screen asks for the room's members
+        once (`0x005d30a4`) and learns that a later player is ready only from
+        its profile, published once. None can arrive in a scenario: the launch
+        waits for the status `1` result (`0x0058b4b8`), reliable and delivered
+        in order after them. `retransmit_oldest_only` prevents resends behind a
+        gap from delivering twice to `0x0057b850`, which seats without checking
+        for an existing entry.
+        """
 
         session = resolve_session(context, message, _LOGGER)
         if session is None:
@@ -433,7 +446,7 @@ class OutbreakPlugin(GamePlugin):
                 session.session_id,
                 commands.CMD_CHANGE_USER_PROPERTY,
                 payload,
-                type_flags=FLAG_ROOM | FLAG_RESPONSE,
+                type_flags=FLAG_ROOM | FLAG_RESPONSE | FLAG_RELIABLE,
             )
         return [self._result(context, message, session, RESULT_OK, FLAG_ROOM)] + callbacks
 

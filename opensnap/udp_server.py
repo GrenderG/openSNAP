@@ -189,7 +189,9 @@ class SnapUdpServer:
       just raw copied/reused header bytes.
     - Every unacknowledged reliable packet is resent on its own timer until
       it is ACKed, with no retry cap, timed like the SDK sender (see the
-      class constants below).
+      class constants below). When a plugin sets `retransmit_oldest_only`, only
+      the lowest unacknowledged sequence per session is resent, so newer
+      packets are never resent behind a gap.
     - The peer reliable receive window is only 16 packets wide, so the server
       keeps at most 16 reliable packets in flight per endpoint/session and
       defers newer reliable work behind that window instead of emitting it
@@ -394,7 +396,15 @@ class SnapUdpServer:
         """Return seconds until the next pending reliable becomes due."""
 
         next_delay: float | None = None
-        for pending in self._reliable_pending.values():
+        oldest_only = self._engine.retransmit_oldest_only
+        seen_sessions: set[tuple[str, int, int]] = set()
+        items = sorted(self._reliable_pending.items()) if oldest_only else self._reliable_pending.items()
+        for key, pending in items:
+            if oldest_only:
+                session_key = (key[0], key[1], key[2])
+                if session_key in seen_sessions:
+                    continue
+                seen_sessions.add(session_key)
             if pending.awaiting_send:
                 continue
             delay = max(0.0, self._retransmit_wait(pending) - (now - pending.last_sent_at))
@@ -557,6 +567,8 @@ class SnapUdpServer:
             return
 
         now = time.monotonic()
+        oldest_only = self._engine.retransmit_oldest_only
+        seen_sessions: set[tuple[str, int, int]] = set()
 
         for key in sorted(self._reliable_pending):
             pending = self._reliable_pending.get(key)
@@ -567,6 +579,11 @@ class SnapUdpServer:
             if not self._is_keepalive(pending) and self._peer_is_inactive(pending, now):
                 self._timeout_session(udp_socket, pending)
                 continue
+            if oldest_only:
+                session_key = (key[0], key[1], key[2])
+                if session_key in seen_sessions:
+                    continue
+                seen_sessions.add(session_key)
             if pending.awaiting_send or (now - pending.last_sent_at) < self._retransmit_wait(pending):
                 continue
             link = self._framed_links.get(pending.session_id)

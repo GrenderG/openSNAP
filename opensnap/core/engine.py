@@ -348,6 +348,12 @@ class SnapProtocolEngine:
 
         return (self._plugin or GamePlugin).framed_sender
 
+    @property
+    def retransmit_oldest_only(self) -> bool:
+        """Whether the transport retransmits only the oldest unacked reliable per session."""
+
+        return (self._plugin or GamePlugin).retransmit_oldest_only
+
     def _keep_idle_sessions_alive(self) -> list[SnapMessage]:
         """Send a reliable empty packet to sessions silent past the plugin's keepalive interval.
 

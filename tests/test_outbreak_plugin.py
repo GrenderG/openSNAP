@@ -358,6 +358,15 @@ class OutbreakLobbyTests(OutbreakEngineHarness):
                          [(self.plugin_class.name, 'scenario_started')] * 2)
         self.assertEqual(dispatcher.events[0].data['players'], ['jill0', 'jill1'])
 
+    def test_profile_updates_are_reliable(self) -> None:
+        # The results screen learns that a later player is ready only from its profile, sent once.
+        host, guest, _ = self.players
+        room_id = self._create_room(host)
+        self._send(guest, commands.CMD_JOIN, _join_payload(room_id))
+        copies = self._to(self._send(guest, commands.CMD_CHANGE_USER_PROPERTY, _profile(9)), host,
+                          commands.CMD_CHANGE_USER_PROPERTY)
+        self.assertEqual([message.type_flags for message in copies], [FLAG_ROOM | FLAG_RESPONSE | FLAG_RELIABLE])
+
     def test_chat_reaches_peers_but_not_the_sender(self) -> None:
         host, guest, watcher = self.players
         room_id = self._create_room(host)

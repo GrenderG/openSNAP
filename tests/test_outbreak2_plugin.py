@@ -447,6 +447,14 @@ class Outbreak2LobbyTests(unittest.TestCase):
         self.assertEqual(self.engine._sessions.get(host[1]).room_id, room_id)  # noqa: SLF001
         self.assertEqual(sorted(self._roster(host, room_id)), sorted([host[1], guest[1]]))
 
+    def test_profile_updates_are_reliable(self) -> None:
+        # The results screen learns that a later player is ready only from its profile, sent once.
+        host, guest, _ = self.players
+        self._join_room(guest, self._create_room(host))
+        copies = self._to(self._send(guest, commands.CMD_CHANGE_USER_PROPERTY, _profile(9)), host,
+                          commands.CMD_CHANGE_USER_PROPERTY)
+        self.assertEqual([message.type_flags for message in copies], [FLAG_ROOM | FLAG_RESPONSE | FLAG_RELIABLE])
+
     # Chat and relays.
 
     def test_room_and_area_chat_reach_their_peers_only(self) -> None:

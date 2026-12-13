@@ -359,8 +359,6 @@ class MonsterHunterFlowTests(unittest.TestCase):
             reply.payload[12 + index * record_size:28 + index * record_size].rstrip(b'\0') for index in range(count)
         ]
 
-    town_profile_flags = FLAG_RELIABLE
-
     def test_profile_updates_are_reliable_in_a_town_only(self) -> None:
         # A quest host seats a guest only from its "joined" profile, sent once.
         def copies(messages: list[SnapMessage]) -> list[tuple[int, int]]:
@@ -370,7 +368,7 @@ class MonsterHunterFlowTests(unittest.TestCase):
         self._town_with_residents()
         host, guest, _ = self.players
         self.assertEqual(copies(self._publish(guest, self._profile(5))),
-                         [(host[1], FLAG_ROOM | FLAG_RESPONSE | self.town_profile_flags)])
+                         [(host[1], FLAG_ROOM | FLAG_RESPONSE | FLAG_RELIABLE)])
 
         # A resend in a quest room could arrive once its members run `game.bin`.
         quest_id = self._create(host, QUEST_RULES)
@@ -1206,8 +1204,6 @@ class MonsterHunterNaBetaFlowTests(MonsterHunterFlowTests):
     """The whole release flow with the NA public beta's 216-byte profiles (departure state at `+213/+215`)."""
 
     plugin_class = MonsterHunterNaBetaPlugin
-    # The beta would seat a guest twice from a profile delivered twice.
-    town_profile_flags = 0
 
     def test_silent_sessions_end_after_their_idle_limit(self) -> None:
         # The beta lobby sends no keepalive: only a started quest has a limit.

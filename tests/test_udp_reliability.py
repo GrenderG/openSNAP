@@ -46,6 +46,7 @@ class UdpReliabilityTests(unittest.TestCase):
         engine.handle_transport_timeout.return_value = []
         engine.reliable_timeout_seconds = 60.0
         engine.framed_sender = False
+        engine.retransmit_oldest_only = False
         # The session lives at the endpoint it is looked up from.
         engine.resolve_session.side_effect = lambda endpoint, session_id: Mock(
             room_id=1, endpoint=endpoint, session_id=session_id,
@@ -928,6 +929,64 @@ class UdpReliabilityTests(unittest.TestCase):
             server._retransmit_due(fake_socket)  # type: ignore[arg-type]
 
         self.assertEqual([datagram for datagram, _ in fake_socket.sent], [b'oldest', b'newer'])
+
+    def test_retransmit_oldest_only_holds_newer_packets_behind_gap(self) -> None:
+        server = self._server()
+        server._engine.retransmit_oldest_only = True  # type: ignore[attr-defined]
+        endpoint = Endpoint(host='127.0.0.1', port=50012)
+        session_id = 0x20202021
+        for sequence, datagram in ((100, b'oldest'), (101, b'newer')):
+            server._track_reliable(
+                self._reliable_message(endpoint=endpoint, session_id=session_id, sequence_number=sequence),
+                datagram,
+                100.0,
+            )
+
+        fake_socket = _FakeSocket()
+        with patch('opensnap.udp_server.time.monotonic', return_value=102.0):
+            server._retransmit_due(fake_socket)  # type: ignore[arg-type]
+        self.assertEqual([datagram for datagram, _ in fake_socket.sent], [b'oldest'])
+
+        # Poll delay must ignore the overdue newer packet so the loop does not busy-spin.
+        delay = server._next_retransmit_delay_seconds(102.0)
+        self.assertIsNotNone(delay)
+        self.assertGreater(delay, 0.0)
+
+        # Once the oldest sequence is acknowledged, the next one retransmits immediately.
+        with patch('opensnap.udp_server.time.monotonic', return_value=102.05):
+            server._clear_reliable_pending(endpoint, session_id, 100)
+            server._retransmit_due(fake_socket)  # type: ignore[arg-type]
+        self.assertEqual([datagram for datagram, _ in fake_socket.sent], [b'oldest', b'newer'])
+
+    def test_retransmit_oldest_only_still_times_out_behind_keepalive(self) -> None:
+        server = self._server()
+        server._engine.retransmit_oldest_only = True  # type: ignore[attr-defined]
+        endpoint = Endpoint(host='127.0.0.1', port=50013)
+        session_id = 0x20202022
+        server._last_inbound_at_by_endpoint[(endpoint.host, endpoint.port)] = 0.0
+        server._track_reliable(
+            SnapMessage(
+                endpoint=endpoint,
+                type_flags=FLAG_RELIABLE,
+                packet_number=0,
+                command=commands.CMD_ACK,
+                session_id=session_id,
+                sequence_number=10,
+                acknowledge_number=0,
+                payload=b'',
+            ),
+            b'keepalive',
+            10.0,
+        )
+        server._track_reliable(
+            self._reliable_message(endpoint=endpoint, session_id=session_id, sequence_number=11),
+            b'payload',
+            10.1,
+        )
+
+        with patch('opensnap.udp_server.time.monotonic', return_value=71.0):
+            server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
+        server._engine.handle_transport_timeout.assert_called_once_with(endpoint, session_id)
 
     def test_retransmit_due_processes_all_due_sessions(self) -> None:
         server = self._server()

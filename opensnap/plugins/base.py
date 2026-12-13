@@ -64,6 +64,13 @@ class GamePlugin:
     # `SnapUdpServer._FramedLink`): at most one datagram per 60 Hz frame, paced
     # by the client's line speed, ACKs folded into the next queued datagram.
     framed_sender: bool = False
+    # Retransmit only the oldest unacknowledged reliable sequence per session.
+    # Later SN@P SDK builds append every reliable packet with `seq >= expected`
+    # to their receive list without deduplication and drain every matching node
+    # in one pass once the gap closes, so resending a newer packet behind an
+    # unacked earlier one delivers it twice. Holding back newer resends until
+    # the oldest is acknowledged prevents server-induced duplicate delivery.
+    retransmit_oldest_only: bool = False
     # Announcements this game posts; `attach_webhooks` binds them to the
     # process's dispatcher. Until then they go nowhere.
     webhooks_class: type[GameWebhooks] = GameWebhooks

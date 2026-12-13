@@ -148,8 +148,10 @@ class MonsterHunterPlugin(GamePlugin):
         SnapTitle(title_code=0xCA0E, footer_marker=FOOTER_MARKER, name='Monster Hunter EU'),
     )
     companion_app = 'capcom'
-    # Added to the profile copies a Town gets (`_handle_change_user_property`).
-    town_profile_flags = FLAG_RELIABLE
+    # The client appends `seq >= expected` without deduplication and drains
+    # every matching node in one pass (NA `0x001fe8e4`/`0x00209a00`, NA beta
+    # `0x001fce08`/`0x00208090`), so resending behind a gap delivers twice.
+    retransmit_oldest_only = True
 
     def __init__(self, profile: MonsterHunterProfile = MONSTER_HUNTER_NA) -> None:
         self.profile = profile
@@ -759,16 +761,17 @@ class MonsterHunterPlugin(GamePlugin):
         member of its member table (`0x0060f4e0`). A hunter away on a quest
         has been dropped by its Town at its leave, so only its room hears it.
 
-        Town copies are reliable (`town_profile_flags`). A quest host seats a
-        guest only from its "joined" profile (`+137` 3: `0x0060f010` ->
-        `0x0060fa80` -> event 31 `0x0060b350`), which is published once, so a
-        lost copy leaves that guest behind at the departure; a posted quest is
-        added the same way (`+137` 1: `0x0060edd0`). Dispatch reads no reliable
-        bit for this command (`0x002025e0`). The client can hand over a resent
-        packet twice in a row (`0x00209a00`); the second copy changes nothing,
-        as it equals the stored row (`0x0060f574`, EU `0x005bcbe4`). Quest room
-        copies stay unreliable: the host publishes just before the `STAT` that
-        starts the quest, and a resend could reach the members in `game.bin`.
+        Town copies are reliable. A quest host seats a guest only from its
+        "joined" profile (`+137` 3: `0x0060f010` -> `0x0060fa80` -> event 31
+        `0x0060b350`), which is published once, so a lost copy leaves that
+        guest behind at the departure; a posted quest is added the same way
+        (`+137` 1: `0x0060edd0`). Dispatch reads no reliable bit for this
+        command (`0x002025e0`). Release ignores an identical row (`0x0060f574`,
+        EU `0x005bcbe4`), and `retransmit_oldest_only` prevents server resends
+        behind a gap from delivering twice to builds without that comparison
+        (NA beta `0x005b06b0` -> `0x005aff80`). Quest room copies stay
+        unreliable: the host publishes just before the `STAT` that starts the
+        quest, and a resend could reach the members in `game.bin`.
         """
 
         session = resolve_session(context, message, _LOGGER)
@@ -787,7 +790,7 @@ class MonsterHunterPlugin(GamePlugin):
                 payload=lambda member: (
                     struct.pack('>2L', session.session_id, len(profile)) + self._profile_for(member, profile)
                 ),
-                type_flags=FLAG_ROOM | FLAG_RESPONSE | (self.town_profile_flags if room.rules & TOWN_RULES_FLAG else 0),
+                type_flags=FLAG_ROOM | FLAG_RESPONSE | (FLAG_RELIABLE if room.rules & TOWN_RULES_FLAG else 0),
             )
         return [
             self._result(context, message, session, GameTags.RESULT, RESULT_WRAPPER_STATUS_OK, FLAG_ROOM)
