@@ -90,8 +90,8 @@ class EventResource:
 class EventCatalog:
     """Event quests listed in `events/manifest.json`, one per day in index order.
 
-    The rotation follows the Market's: the day of the year picks the entry, and
-    the list repeats.
+    The day of the month picks the entry (`(day - 1) % len(events)`), matching
+    the JP service (`QuestHolder.getQuestItemFromTime`).
     """
 
     def __init__(self, data_directory: Path, today: Callable[[], date] = date.today) -> None:
@@ -125,8 +125,7 @@ class EventCatalog:
 
         if not self._events:
             return None
-        day_of_year = self._today().timetuple().tm_yday
-        return self._events[(day_of_year - 1) % len(self._events)]
+        return self._events[(self._today().day - 1) % len(self._events)]
 
 
 class InformationPages:

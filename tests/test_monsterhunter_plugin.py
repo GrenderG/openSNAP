@@ -1424,6 +1424,8 @@ class AppContentTests(unittest.TestCase):
             for offset in range(5)
         ]
         self.assertEqual(served, [201, 202, 203, 201, 202])
+        # The 1st of a later month restarts at index 0 (day of month, not day of year).
+        self.assertEqual(EventCatalog(self.root, lambda: date(2026, 2, 1)).current().quest_id, 201)
         catalog = EventCatalog(self.root, lambda: start + timedelta(days=1))
         chunk = catalog.download(struct.pack('>HLH', 0, 0, 754), lambda data: data)
         self.assertEqual(chunk, struct.pack('>HL', 0, 0) + contents[202][:754])
