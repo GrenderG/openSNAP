@@ -61,8 +61,8 @@ class SessionHandoffStore(Protocol):
     def get_by_login(self, host: str, username: str, game_identifier: str) -> SessionHandoff | None:
         """Get the newest handoff of one account logged in to one game from one client host."""
 
-    def remove(self, session_id: int) -> None:
-        """Remove one handoff."""
+    def remove(self, serial: int) -> None:
+        """Remove the handoff of one login; a newer login of its session keeps its own."""
 
 
 class RecordStore(Protocol):

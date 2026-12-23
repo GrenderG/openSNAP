@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import hmac
 import secrets
 import string
 from dataclasses import dataclass
@@ -39,6 +40,16 @@ class Account:
         """Expose stable material used for session-id derivation."""
 
         return self.password_verifier
+
+    @property
+    def login_proof(self) -> bytes:
+        """Value a client learns at the bootstrap login only with this account's password.
+
+        It is the secret of the bootstrap challenge (`0x40`) and the login data of
+        the login success (`0x2d`), which the client repeats in every KICS login.
+        """
+
+        return hmac.new(self.password_verifier.encode(), self.username.encode(), 'sha256').hexdigest()[:32].encode()
 
 
 def build_account(

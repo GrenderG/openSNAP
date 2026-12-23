@@ -175,7 +175,7 @@ class SqlSessionHandoffStore:
 
     def issue(self, endpoint: Endpoint, account: Account, *, game_identifier: str) -> SessionHandoff:
         session_id = create_session_id(endpoint.host, account, game_identifier)
-        self.remove(session_id)
+        self._connection.execute('DELETE FROM session_handoffs WHERE session_id = ?', (session_id,))
         serial = self._connection.insert(
             (
                 'INSERT INTO session_handoffs '
@@ -213,8 +213,8 @@ class SqlSessionHandoffStore:
             )
         )
 
-    def remove(self, session_id: int) -> None:
-        self._connection.execute('DELETE FROM session_handoffs WHERE session_id = ?', (session_id,))
+    def remove(self, serial: int) -> None:
+        self._connection.execute('DELETE FROM session_handoffs WHERE serial = ?', (serial,))
 
 
 class SqlOnlinePlayerStore:

@@ -17,7 +17,7 @@ from opensnap.plugins.automodellista import AutoModellistaPlugin
 from opensnap.protocol import commands
 from opensnap.protocol.constants import FLAG_CHANNEL_BITS, FLAG_RELIABLE
 from opensnap.protocol.models import Endpoint, SnapMessage
-from tests.support import create_accounts, login_client_payload, serving
+from tests.support import create_accounts, kics_login_payload, login_client_payload, login_proof, serving
 
 
 class SqliteBackendTests(unittest.TestCase):
@@ -65,7 +65,7 @@ class SqliteBackendTests(unittest.TestCase):
                         acknowledge_number=0,
                         payload=_build_valid_bootstrap_check_payload(
                             config.server.bootstrap_key,
-                            config.server.server_secret,
+                            login_proof('test'),
                         ),
                     )
                 ),
@@ -74,7 +74,7 @@ class SqliteBackendTests(unittest.TestCase):
             self.assertFalse(check_result.errors)
             self.assertEqual(check_result.messages[0].command, commands.CMD_BOOTSTRAP_LOGIN_SUCCESS)
 
-            team_payload = bytearray(0x130)
+            team_payload = bytearray(kics_login_payload('test'))
             team_payload[0x128:0x12D] = b'sql\x00'
             kics_result = engine.handle_datagram(
                 _encode(
@@ -210,7 +210,7 @@ class SqliteBackendTests(unittest.TestCase):
                     session_id=login.session_id,
                     sequence_number=0,
                     acknowledge_number=0,
-                    payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, config.server.server_secret),
+                    payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, login_proof('test')),
                 )
                 success = bootstrap.handle_datagram(_encode(check), endpoint).messages[0]
                 self.assertEqual(success.command, commands.CMD_BOOTSTRAP_LOGIN_SUCCESS)
@@ -294,7 +294,7 @@ def _bootstrap_login(engine: SnapProtocolEngine, config, endpoint: Endpoint) -> 
                 session_id=login.session_id,
                 sequence_number=0,
                 acknowledge_number=0,
-                payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, config.server.server_secret),
+                payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, login_proof('test')),
             )
         ),
         endpoint,
@@ -313,7 +313,7 @@ def _kics(endpoint: Endpoint, session_id: int) -> bytes:
             session_id=session_id,
             sequence_number=0,
             acknowledge_number=0,
-            payload=bytes(0x130),
+            payload=kics_login_payload('test'),
         )
     )
 
@@ -326,12 +326,11 @@ def _encode(message: SnapMessage) -> bytes:
     return encode_messages([message])
 
 
-def _build_valid_bootstrap_check_payload(bootstrap_key: bytes, server_secret: str) -> bytes:
+def _build_valid_bootstrap_check_payload(bootstrap_key: bytes, proof: bytes) -> bytes:
     """Build encrypted payload accepted by bootstrap check."""
 
     plaintext = bytearray(136)
-    plaintext[8:8 + len(server_secret)] = server_secret.encode('utf-8')
-    plaintext[8 + len(server_secret)] = 0
+    plaintext[8:8 + len(proof)] = proof
     cipher = Cipher(decrepit_algorithms.Blowfish(bootstrap_key), modes.ECB(), backend=default_backend())
     encryptor = cipher.encryptor()
     padded = _pad_block(bytes(plaintext), 8)

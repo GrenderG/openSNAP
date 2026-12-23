@@ -75,7 +75,8 @@ its own game server.
   works: the bootstrap tells it to the client.
 - `OPENSNAP_BOOTSTRAP_ADVERTISE_HOST`, `OPENSNAP_GAME_ADVERTISE_HOST`: IPv4 given to clients when the bind address
   isn't reachable as is (empty: derived from the bind host and routing).
-- `OPENSNAP_SERVER_SECRET`, `OPENSNAP_BOOTSTRAP_KEY` (default `SNAP-SWAN`): bootstrap login secrets.
+- `OPENSNAP_SERVER_SECRET`: encrypts the stored passwords of Auto Modellista public beta 1 players.
+- `OPENSNAP_BOOTSTRAP_KEY` (default `SNAP-SWAN`): the bootstrap key built into the games.
 - `OPENSNAP_MAX_ROOMS_PER_LOBBY`, `OPENSNAP_MAX_PLAYERS_PER_ROOM`: room limits.
 - `OPENSNAP_TICK_INTERVAL_SECONDS`: housekeeping interval (default `10.0`).
 - `OPENSNAP_SESSION_MAX_IDLE_SECONDS`: end a game session silent this long where its game sets no idle limit

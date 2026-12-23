@@ -64,7 +64,13 @@ from opensnap_app.capcom.protocol import (
     pop_app_frame,
 )
 from opensnap_app.capcom.server import CapcomAppServer
-from tests.support import MONSTER_HUNTER_NA_TITLE_CODE, create_accounts, login_client_payload, serving
+from tests.support import (
+    MONSTER_HUNTER_NA_TITLE_CODE,
+    create_accounts,
+    kics_login_payload,
+    login_client_payload,
+    serving,
+)
 
 TOWN_RULES = (3 << 8) | 4
 QUEST_RULES = 2
@@ -137,7 +143,9 @@ class MonsterHunterFlowTests(unittest.TestCase):
             FLAG_CHANNEL_BITS,
         )
         session_id = login[0].session_id
-        kics = self._send((endpoint, session_id), commands.CMD_LOGIN_TO_KICS, bytes(0x130), FLAG_CHANNEL_BITS)
+        kics = self._send(
+            (endpoint, session_id), commands.CMD_LOGIN_TO_KICS, kics_login_payload(username), FLAG_CHANNEL_BITS
+        )
         self.assertEqual(kics[0].command, commands.CMD_RESULT_LOGIN_TO_KICS)
         self._send((endpoint, session_id), commands.CMD_JOIN, struct.pack('>L', AREA_ID), FLAG_CHANNEL_BITS)
         return endpoint, session_id
@@ -176,11 +184,10 @@ class MonsterHunterFlowTests(unittest.TestCase):
         login = self._send_raw(bootstrap, 0, commands.CMD_LOGIN_CLIENT,
                                login_client_payload(b'hunter3', MONSTER_HUNTER_NA_TITLE_CODE), FLAG_CHANNEL_BITS)
         session_id = login[0].session_id
-        kics = bytearray(0x130)
-        kics[16:24] = b'hunter3-'
+        kics = kics_login_payload('hunter3')
 
         reply = self._send_raw(Endpoint(host='10.0.0.9', port=61358), 0x026407D0, commands.CMD_LOGIN_TO_KICS,
-                               bytes(kics), FLAG_CHANNEL_BITS)
+                               kics, FLAG_CHANNEL_BITS)
 
         self.assertEqual([message.command for message in reply], [commands.CMD_RESULT_LOGIN_TO_KICS])
         self.assertEqual(struct.unpack_from('>L', reply[0].payload, 8)[0], session_id)
@@ -188,7 +195,7 @@ class MonsterHunterFlowTests(unittest.TestCase):
 
         # The same login ID from another host is not that login.
         other = self._send_raw(Endpoint(host='10.0.0.10', port=61358), 0x026407D0, commands.CMD_LOGIN_TO_KICS,
-                               bytes(kics), FLAG_CHANNEL_BITS)
+                               kics, FLAG_CHANNEL_BITS)
         self.assertEqual(other, [])
 
     def test_logins_and_areas_are_published_for_the_capcom_app(self) -> None:
@@ -201,7 +208,7 @@ class MonsterHunterFlowTests(unittest.TestCase):
         endpoint, session_id = self.players[0]
         self._send((endpoint, session_id), commands.CMD_LEAVE, b'', FLAG_CHANNEL_BITS)
         # A repeated KICS (Land entry) is a new login for the APP flow tracker.
-        self._send((endpoint, session_id), commands.CMD_LOGIN_TO_KICS, bytes(0x130), FLAG_CHANNEL_BITS)
+        self._send((endpoint, session_id), commands.CMD_LOGIN_TO_KICS, kics_login_payload('hunter0'), FLAG_CHANNEL_BITS)
         again = {player.session_id: player for player in online.list(self.plugin.name)}[session_id]
         self.assertEqual(again.area_id, 0)
         self.assertGreater(again.login_serial, players[0].login_serial)
@@ -900,7 +907,7 @@ class MonsterHunterFlowTests(unittest.TestCase):
         session = self.engine._sessions.get(session_id)  # noqa: SLF001
         unreliable_before = session.sequence_number
 
-        self._send(player, commands.CMD_LOGIN_TO_KICS, bytes(0x130), FLAG_CHANNEL_BITS)
+        self._send(player, commands.CMD_LOGIN_TO_KICS, kics_login_payload('hunter0'), FLAG_CHANNEL_BITS)
         replies = self._send(player, commands.CMD_CHANGE_USER_PROPERTY, self._profile(3), sequence=0)
 
         self.assertEqual([reply.command for reply in replies], [commands.CMD_RESULT_WRAPPER])

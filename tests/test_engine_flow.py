@@ -31,7 +31,14 @@ from opensnap.protocol.constants import (
 )
 from opensnap.protocol.fields import get_c_string, get_u32
 from opensnap.protocol.models import Endpoint, SnapMessage
-from tests.support import RecordingDispatcher, create_accounts, login_client_payload, serving
+from tests.support import (
+    RecordingDispatcher,
+    create_accounts,
+    kics_login_payload,
+    login_client_payload,
+    login_proof,
+    serving,
+)
 
 
 class EngineFlowTests(unittest.TestCase):
@@ -78,7 +85,7 @@ class EngineFlowTests(unittest.TestCase):
             session_id=session_id,
             sequence_number=1,
             acknowledge_number=0,
-            payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, config.server.server_secret),
+            payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, login_proof('test')),
         )
         check_result = engine.handle_datagram(_encode(check_request), endpoint)
         self.assertFalse(check_result.errors)
@@ -89,11 +96,11 @@ class EngineFlowTests(unittest.TestCase):
         self.assertNotEqual(get_u32(success_clear, 40), 0)
         self.assertEqual(get_u32(success_clear, 44), config.server.game.port)
         self.assertEqual(get_u32(success_clear, 48), config.server.game.port)
-        self.assertEqual(get_u32(success_clear, 52), 0)
+        self.assertEqual(get_u32(success_clear, 52), 32)
         self.assertEqual(get_u32(success_clear, 56), 0)
-        self.assertEqual(get_u32(success_clear, 60), 0)
+        self.assertEqual(success_clear[60:92], login_proof('test'))
 
-        team_payload = bytearray(0x130)
+        team_payload = bytearray(kics_login_payload('test'))
         team_payload[0x128:0x12F] = b'team-a\x00'
         kics_request = SnapMessage(
             endpoint=endpoint,
@@ -133,13 +140,13 @@ class EngineFlowTests(unittest.TestCase):
             endpoint=endpoint, type_flags=FLAG_CHANNEL_BITS | FLAG_RELIABLE, packet_number=0,
             command=commands.CMD_BOOTSTRAP_LOGIN_SWAN_CHECK, session_id=session_id, sequence_number=0,
             acknowledge_number=0,
-            payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, config.server.server_secret),
+            payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, login_proof('test')),
         )), endpoint).messages[0]
         self.assertEqual(success.command, commands.CMD_BOOTSTRAP_LOGIN_SUCCESS)
         handoff = engine._storage.handoffs.get(session_id)  # noqa: SLF001
         self.assertEqual(handoff.sequence_number, swan.sequence_number)
 
-        team_payload = bytearray(0x130)
+        team_payload = bytearray(kics_login_payload('test'))
         team_payload[0x128:0x12F] = b'team-a\x00'
         kics = engine.handle_datagram(_encode(SnapMessage(
             endpoint=endpoint, type_flags=FLAG_CHANNEL_BITS, packet_number=0,
@@ -181,7 +188,7 @@ class EngineFlowTests(unittest.TestCase):
             session_id=session_id,
             sequence_number=0,
             acknowledge_number=0,
-            payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, config.server.server_secret),
+            payload=_build_valid_bootstrap_check_payload(config.server.bootstrap_key, login_proof('test')),
         )
         check_result = engine.handle_datagram(_encode(check_request), endpoint)
         self.assertFalse(check_result.errors)
@@ -190,7 +197,7 @@ class EngineFlowTests(unittest.TestCase):
         success_clear = _decrypt_blowfish(config.server.bootstrap_key, check_result.messages[0].payload)
         self.assertEqual(get_c_string(success_clear, 0), 'test')
 
-        team_payload = bytearray(0x130)
+        team_payload = bytearray(kics_login_payload('test'))
         team_payload[0x128:0x12F] = b'team-a\x00'
         kics_request = SnapMessage(
             endpoint=endpoint,
@@ -208,7 +215,7 @@ class EngineFlowTests(unittest.TestCase):
         self.assertEqual(kics_result.messages[0].command, commands.CMD_RESULT_LOGIN_TO_KICS)
         self.assertEqual(get_u32(kics_result.messages[0].payload, 8), session_id)
 
-    def test_bootstrap_check_rejects_wrapped_shape_without_server_secret(self) -> None:
+    def test_bootstrap_check_rejects_wrapped_shape_without_login_proof(self) -> None:
         config = self._config
         engine = SnapProtocolEngine(config=config, plugin=AutoModellistaPlugin())
         endpoint = Endpoint(host='127.0.0.1', port=50003)
@@ -304,9 +311,9 @@ class EngineFlowTests(unittest.TestCase):
         self.assertNotEqual(get_u32(clear, 40), 0)
         self.assertEqual(get_u32(clear, 44), config.server.game.port)
         self.assertEqual(get_u32(clear, 48), config.server.game.port)
-        self.assertEqual(get_u32(clear, 52), 0)
+        self.assertEqual(get_u32(clear, 52), 32)
         self.assertEqual(get_u32(clear, 56), 0)
-        self.assertEqual(get_u32(clear, 60), 0)
+        self.assertEqual(clear[60:92], account.login_proof)
 
     def test_login_client_with_kage_footer_without_kage_login_key_is_refused(self) -> None:
         engine = SnapProtocolEngine(config=self._config, plugin=AutoModellistaPlugin())
@@ -1143,7 +1150,7 @@ class EngineFlowTests(unittest.TestCase):
         _join_lobby(engine, endpoint, host_session, lobby_id=1, sequence=3)
         room_id = _create_room(engine, endpoint, host_session, sequence=4, room_name='relogin-room-clear')
 
-        team_payload = bytearray(0x130)
+        team_payload = bytearray(kics_login_payload('test'))
         team_payload[0x128:0x12F] = b'team-a\x00'
         relogin = SnapMessage(
             endpoint=endpoint,
@@ -2827,7 +2834,8 @@ class EngineFlowTests(unittest.TestCase):
         send(guest, guest_session, 9, commands.CMD_SEND, struct.pack('>H', 0x8001))
         relogin = SnapMessage(
             endpoint=guest, type_flags=FLAG_CHANNEL_BITS, packet_number=0, command=commands.CMD_LOGIN_TO_KICS,
-            session_id=guest_session, sequence_number=10, acknowledge_number=0, payload=bytes(0x130),
+            session_id=guest_session, sequence_number=10, acknowledge_number=0,
+            payload=kics_login_payload('test2'),
         )
         self.assertFalse(engine.handle_datagram(_encode(relogin), guest).errors)
         self.assertEqual(announced(), ['**test2** created room **club**.', '**test2** left room **club**.'])
@@ -3525,12 +3533,11 @@ def _build_create_room_request(
     )
 
 
-def _build_valid_bootstrap_check_payload(bootstrap_key: bytes, server_secret: str) -> bytes:
+def _build_valid_bootstrap_check_payload(bootstrap_key: bytes, proof: bytes) -> bytes:
     """Build encrypted payload accepted by bootstrap check."""
 
     plaintext = bytearray(136)
-    plaintext[8:8 + len(server_secret)] = server_secret.encode('utf-8')
-    plaintext[8 + len(server_secret)] = 0
+    plaintext[8:8 + len(proof)] = proof
     cipher = Cipher(decrepit_algorithms.Blowfish(bootstrap_key), modes.ECB(), backend=default_backend())
     encryptor = cipher.encryptor()
     padded = _pad_block(bytes(plaintext), 8)

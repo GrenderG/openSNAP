@@ -444,7 +444,7 @@ class SnapProtocolEngine:
             self._rooms.leave(session.room_id, session.session_id)
 
         self._sessions.remove(session.session_id)
-        self._handoffs.remove(session.session_id)
+        self._handoffs.remove(session.handoff_serial)
         return messages
 
     def has_session_at(self, endpoint: Endpoint) -> bool:

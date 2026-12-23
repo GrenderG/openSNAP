@@ -13,7 +13,14 @@ from opensnap.protocol.codec import encode_messages
 from opensnap.protocol.constants import FLAG_CHANNEL_BITS
 from opensnap.protocol.fields import get_u32
 from opensnap.protocol.models import Endpoint, SnapMessage
-from tests.support import create_accounts, MONSTER_HUNTER_NA_TITLE_CODE, login_client_payload, serving
+from tests.support import (
+    MONSTER_HUNTER_NA_TITLE_CODE,
+    create_accounts,
+    kics_login_payload,
+    login_client_payload,
+    login_proof,
+    serving,
+)
 
 
 class ServerRoleTests(unittest.TestCase):
@@ -60,7 +67,7 @@ class ServerRoleTests(unittest.TestCase):
             acknowledge_number=0,
             payload=_build_valid_bootstrap_check_payload(
                 self._config.server.bootstrap_key,
-                self._config.server.server_secret,
+                login_proof('test'),
             ),
         )
         check_result = bootstrap_engine.handle_datagram(_encode(check_request), bootstrap_endpoint)
@@ -73,7 +80,7 @@ class ServerRoleTests(unittest.TestCase):
             role='game',
         )
         game_endpoint = Endpoint(host='127.0.0.1', port=50011)
-        team_payload = bytearray(0x130)
+        team_payload = bytearray(kics_login_payload('test'))
         team_payload[0x128:0x12F] = b'team-a\x00'
         kics_request = SnapMessage(
             endpoint=game_endpoint,
@@ -104,32 +111,70 @@ class ServerRoleTests(unittest.TestCase):
         port_2000 = Endpoint(host='198.51.100.7', port=2000)
         port_1024 = Endpoint(host='198.51.100.7', port=1024)
 
-        def login(username: bytes, bootstrap_endpoint: Endpoint, game_endpoint: Endpoint) -> None:
-            request = _login_request(bootstrap_endpoint, login_client_payload(username))
+        def login(username: str, bootstrap_endpoint: Endpoint, game_endpoint: Endpoint) -> None:
+            request = _login_request(bootstrap_endpoint, login_client_payload(username.encode()))
             self.assertTrue(bootstrap.handle_datagram(_encode(request), bootstrap_endpoint).messages)
             enter_game(username, game_endpoint)
 
-        def enter_game(username: bytes, endpoint: Endpoint) -> None:
-            payload = bytearray(0x130)
-            payload[16:16 + len(username)] = username
-            kics = replace(_login_request(endpoint, bytes(payload)), command=commands.CMD_LOGIN_TO_KICS,
-                           session_id=0x026407D0)
+        def enter_game(username: str, endpoint: Endpoint) -> None:
+            kics = replace(_login_request(endpoint, kics_login_payload(username)),
+                           command=commands.CMD_LOGIN_TO_KICS, session_id=0x026407D0)
             self.assertTrue(game.handle_datagram(_encode(kics), endpoint).messages)
 
         def players() -> dict[int, str]:
             return {session.endpoint.port: session.username for session in game._sessions.all()}
 
-        login(b'test', port_2000, port_2000)
-        login(b'second', port_2000, port_1024)
+        login('test', port_2000, port_2000)
+        login('second', port_2000, port_1024)
         self.assertEqual(players(), {2000: 'test', 1024: 'second'})
 
         # The first console logs in again, its bootstrap login on the second's port.
-        login(b'test', port_1024, port_2000)
+        login('test', port_1024, port_2000)
         self.assertEqual(players(), {2000: 'test', 1024: 'second'})
 
         # Entering the game server again continues the console's own login.
-        enter_game(b'second', port_1024)
+        enter_game('second', port_1024)
         self.assertEqual(players(), {2000: 'test', 1024: 'second'})
+
+    def test_login_needs_the_password_of_its_own_account(self) -> None:
+        create_accounts(self._config, 'thief', password='other')
+        bootstrap = SnapProtocolEngine(config=self._config, role='bootstrap')
+        game = SnapProtocolEngine(config=self._config, plugin=AutoModellistaPlugin(), role='game')
+        endpoint = Endpoint(host='203.0.113.9', port=2000)
+        request = _login_request(endpoint, login_client_payload(b'test'))
+        self.assertTrue(bootstrap.handle_datagram(_encode(request), endpoint).messages)
+
+        # The answer to another account's challenge does not pass this login.
+        answer = _build_valid_bootstrap_check_payload(self._config.server.bootstrap_key, login_proof('thief', 'other'))
+        check = replace(request, command=commands.CMD_BOOTSTRAP_LOGIN_SWAN_CHECK, payload=answer)
+        self.assertEqual([message.command for message in bootstrap.handle_datagram(_encode(check), endpoint).messages],
+                         [commands.CMD_BOOTSTRAP_LOGIN_FAIL])
+
+        # Nor does going straight to the game server with that proof or none.
+        forged = bytearray(kics_login_payload('test'))
+        forged[0x28:0x48] = login_proof('thief', 'other')
+        for payload in (bytes(forged), bytes(forged[:0x24]) + bytes(0x10C)):
+            kics = replace(request, command=commands.CMD_LOGIN_TO_KICS, payload=payload)
+            self.assertFalse(game.handle_datagram(_encode(kics), endpoint).messages)
+        self.assertFalse(game._sessions.all())
+
+        kics = replace(request, command=commands.CMD_LOGIN_TO_KICS, payload=kics_login_payload('test'))
+        self.assertTrue(game.handle_datagram(_encode(kics), endpoint).messages)
+
+    def test_ending_an_old_session_keeps_the_login_that_replaces_it(self) -> None:
+        bootstrap = SnapProtocolEngine(config=self._config, role='bootstrap')
+        game = SnapProtocolEngine(config=self._config, plugin=AutoModellistaPlugin(), role='game')
+        endpoint = Endpoint(host='198.51.100.7', port=2000)
+        request = _login_request(endpoint, login_client_payload(b'test'))
+        kics = replace(request, command=commands.CMD_LOGIN_TO_KICS, payload=kics_login_payload('test'))
+        bootstrap.handle_datagram(_encode(request), endpoint)
+        session_id = game.handle_datagram(_encode(kics), endpoint).messages[0].session_id
+
+        # The console crashed; its old session times out during the new login.
+        bootstrap.handle_datagram(_encode(request), endpoint)
+        game.handle_transport_timeout(endpoint, session_id)
+
+        self.assertTrue(game.handle_datagram(_encode(kics), endpoint).messages)
 
     def test_bootstrap_role_rejects_game_only_login_to_kics_handler(self) -> None:
         engine = SnapProtocolEngine(config=self._config, role='bootstrap')
@@ -216,7 +261,7 @@ class ServerRoleTests(unittest.TestCase):
             acknowledge_number=0,
             payload=_build_valid_bootstrap_check_payload(
                 config.server.bootstrap_key,
-                config.server.server_secret,
+                login_proof('test'),
             ),
         )
         check_result = engine.handle_datagram(_encode(check_request), endpoint)
@@ -304,12 +349,11 @@ def _encode(message: SnapMessage) -> bytes:
     return encode_messages([message])
 
 
-def _build_valid_bootstrap_check_payload(bootstrap_key: bytes, server_secret: str) -> bytes:
+def _build_valid_bootstrap_check_payload(bootstrap_key: bytes, proof: bytes) -> bytes:
     """Build the minimal bootstrap-check payload accepted by auth."""
 
     plaintext = bytearray(136)
-    plaintext[8:8 + len(server_secret)] = server_secret.encode('utf-8')
-    plaintext[8 + len(server_secret)] = 0
+    plaintext[8:8 + len(proof)] = proof
     return _encrypt_blowfish_ecb(bootstrap_key, bytes(plaintext))
 
 

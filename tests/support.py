@@ -4,6 +4,7 @@ from dataclasses import replace
 import struct
 
 from opensnap.config import AppConfig, GameServerTargetConfig
+from opensnap.core.accounts import build_account, encode_password_record
 from opensnap.storage.factory import create_storage
 from opensnap.webhooks import WebhookDispatcher, WebhookEvent
 
@@ -18,6 +19,22 @@ def login_client_payload(login: bytes, title_code: int = AUTO_MODELLISTA_TITLE_C
     return login.ljust(40, b'\x00') + login + b'@cei-auth'.ljust(60 - len(login), b'\x00') + struct.pack(
         '>5L', title_code, 0, 0xC0000264, 2000, 1000
     )
+
+
+def login_proof(username: str, password: str = '1111') -> bytes:
+    """Login proof of an account made by `create_accounts`."""
+
+    record = encode_password_record(password, '')
+    return build_account(user_id=0, username=username, password_record=record, seed='', team='').login_proof
+
+
+def kics_login_payload(username: str, size: int = 0x130) -> bytes:
+    """`kkLoginToKICS` payload of a client that passed the bootstrap login."""
+
+    payload = bytearray(size)
+    payload[16:16 + len(username) + 1] = username.encode() + b'-'
+    struct.pack_into('>L32s', payload, 0x24, 32, login_proof(username))
+    return bytes(payload)
 
 
 def serving(config: AppConfig, game: str) -> AppConfig:

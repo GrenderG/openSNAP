@@ -10,6 +10,7 @@ from opensnap.core.bootstrap import (
     _verify_bootstrap_answer,
 )
 from opensnap.config import default_app_config
+from tests.support import login_proof
 
 
 class BootstrapAuthHelpersTests(unittest.TestCase):
@@ -55,20 +56,20 @@ class BootstrapAuthHelpersTests(unittest.TestCase):
             )
         self.assertEqual(value, '127.0.0.1')
 
-    def test_verify_bootstrap_answer_accepts_plaintext_server_secret(self) -> None:
+    def test_verify_bootstrap_answer_accepts_the_login_proof(self) -> None:
         config = default_app_config()
-        clear = b'\x00' * 8 + config.server.server_secret.encode('utf-8')
+        clear = b'\x00' * 8 + login_proof('test')
         payload = _encrypt_blowfish_ecb(config.server.bootstrap_key, clear)
 
         self.assertTrue(
             _verify_bootstrap_answer(
                 payload=payload,
                 bootstrap_key=config.server.bootstrap_key,
-                server_secret=config.server.server_secret,
+                login_proof=login_proof('test'),
             )
         )
 
-    def test_verify_bootstrap_answer_rejects_wrapped_release_shape_without_plain_secret(self) -> None:
+    def test_verify_bootstrap_answer_rejects_wrapped_release_shape_without_login_proof(self) -> None:
         config = default_app_config()
         clear = struct.pack('>2L', 0x80, 0) + (bytes(range(32)) + (b'ABCDEFGH' * 12))
         payload = _encrypt_blowfish_ecb(config.server.bootstrap_key, clear)
@@ -77,7 +78,7 @@ class BootstrapAuthHelpersTests(unittest.TestCase):
             _verify_bootstrap_answer(
                 payload=payload,
                 bootstrap_key=config.server.bootstrap_key,
-                server_secret=config.server.server_secret,
+                login_proof=login_proof('test'),
             )
         )
 
@@ -90,7 +91,7 @@ class BootstrapAuthHelpersTests(unittest.TestCase):
             _verify_bootstrap_answer(
                 payload=payload,
                 bootstrap_key=config.server.bootstrap_key,
-                server_secret=config.server.server_secret,
+                login_proof=login_proof('test'),
             )
         )
 

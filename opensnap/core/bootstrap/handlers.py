@@ -117,6 +117,7 @@ def handle_login_client(context: HandlerContext, message: SnapMessage) -> list[S
             server_host=advertised_game_host,
             server_port=game_target.port,
             key_material=account.kage_login_key,
+            login_proof=account.login_proof,
         )
         return [_login_success(context, message, session.session_id, success_payload)]
 
@@ -124,7 +125,7 @@ def handle_login_client(context: HandlerContext, message: SnapMessage) -> list[S
         challenge_payload = _build_bootstrap_login_payload(
             magic_key=account.bootstrap_magic_key,
             seed=account.seed,
-            server_secret=context.config.server.server_secret,
+            login_proof=account.login_proof,
             server_port=context.config.server.bootstrap.port,
             bootstrap_key=context.config.server.bootstrap_key,
         )
@@ -143,27 +144,6 @@ def handle_login_client(context: HandlerContext, message: SnapMessage) -> list[S
 def handle_bootstrap_check(context: HandlerContext, message: SnapMessage) -> list[SnapMessage]:
     """Handle `kkBootStrapLoginSWAN_CHECK` on the bootstrap endpoint."""
 
-    valid = _verify_bootstrap_answer(
-        payload=message.payload,
-        bootstrap_key=context.config.server.bootstrap_key,
-        server_secret=context.config.server.server_secret,
-    )
-    if not valid:
-        LOGGER.warning(
-            'Rejecting bootstrap check from %s:%d: verifier did not match server secret (payload len=%d).',
-            message.endpoint.host,
-            message.endpoint.port,
-            len(message.payload),
-        )
-        return [
-            context.reply(
-                message,
-                type_flags=FLAG_CHANNEL_BITS | FLAG_RESPONSE,
-                command=commands.CMD_BOOTSTRAP_LOGIN_FAIL,
-                payload=_build_login_fail_payload(reason_code=BOOTSTRAP_LOGIN_FAIL_REASON_INVALID_PASSWORD),
-            )
-        ]
-
     session = context.sessions.get_by_endpoint(message.endpoint)
     if session is None:
         LOGGER.warning(
@@ -177,6 +157,27 @@ def handle_bootstrap_check(context: HandlerContext, message: SnapMessage) -> lis
                 type_flags=FLAG_CHANNEL_BITS | FLAG_RESPONSE,
                 command=commands.CMD_BOOTSTRAP_LOGIN_FAIL,
                 payload=_build_login_fail_payload(),
+            )
+        ]
+
+    account = context.accounts.get_by_id(session.user_id)
+    if account is None or not _verify_bootstrap_answer(
+        payload=message.payload,
+        bootstrap_key=context.config.server.bootstrap_key,
+        login_proof=account.login_proof,
+    ):
+        LOGGER.warning(
+            'Rejecting bootstrap check from %s:%d: wrong password (payload len=%d).',
+            message.endpoint.host,
+            message.endpoint.port,
+            len(message.payload),
+        )
+        return [
+            context.reply(
+                message,
+                type_flags=FLAG_CHANNEL_BITS | FLAG_RESPONSE,
+                command=commands.CMD_BOOTSTRAP_LOGIN_FAIL,
+                payload=_build_login_fail_payload(reason_code=BOOTSTRAP_LOGIN_FAIL_REASON_INVALID_PASSWORD),
             )
         ]
 
@@ -211,6 +212,7 @@ def handle_bootstrap_check(context: HandlerContext, message: SnapMessage) -> lis
         server_host=advertised_host,
         server_port=game_target.port,
         bootstrap_key=context.config.server.bootstrap_key,
+        login_proof=account.login_proof,
     )
     return [_login_success(context, message, session.session_id, success_payload)]
 
@@ -329,17 +331,14 @@ def _build_bootstrap_login_payload(
     *,
     magic_key: bytes,
     seed: str,
-    server_secret: str,
+    login_proof: bytes,
     server_port: int,
     bootstrap_key: bytes,
 ) -> bytes:
     """Build the encrypted standard bootstrap challenge payload."""
 
     seed_bytes = seed.encode('utf-8')
-    server_secret_bytes = server_secret.encode('utf-8')
-
-    packed_secret = struct.pack('128s', server_secret_bytes)
-    magic = _encrypt_blowfish_ecb(magic_key, packed_secret)
+    magic = _encrypt_blowfish_ecb(magic_key, struct.pack('128s', login_proof))
     challenge = struct.pack(
         '>HHL128s3L128sL',
         0,
@@ -361,29 +360,35 @@ def _build_kage_login_success_payload(
     key_material: bytes,
     server_host: str,
     server_port: int,
+    login_proof: bytes,
 ) -> bytes:
     """Build direct `0x2d` payload for `SLUS_204.98` bootstrap login success."""
 
-    ip_int = int.from_bytes(socket.inet_aton(server_host), byteorder='big', signed=False)
-    plaintext = struct.pack(
-        '>40s6L',
-        login_field.encode('utf-8'),
-        ip_int,
-        server_port,
-        server_port,
-        0,
-        0,
-        0,
+    return _encrypt_blowfish_ecb(
+        key_material,
+        _pack_login_success(login_field, server_host, server_port, login_proof),
     )
-    return _encrypt_blowfish_ecb(key_material, plaintext)
 
 
-def _verify_bootstrap_answer(*, payload: bytes, bootstrap_key: bytes, server_secret: str) -> bool:
-    """Check whether bootstrap verifier proves the expected server secret."""
+def _pack_login_success(login: str, server_host: str, server_port: int, login_proof: bytes) -> bytes:
+    """Pack the clear `0x2d` payload: login, server address, then the login data.
+
+    `kkBootStrapLoginSuccess` copies the login data (length at `+52`, bytes at
+    `+60`) into its KICS login struct (`+36` and `+40`), which every KICS login
+    sends: Beta1 `0x002e7bc0`, `SLUS_206.42` `0x002ecb24`, MH NA `0x00201874`,
+    MH EU `0x001f78d4`, Outbreak F1 v2 `0x001df8b4`, File#2 NA `0x00164e4c`.
+    """
+
+    address = socket.inet_aton(server_host)
+    header = struct.pack('>40s4s4L', login.encode('utf-8'), address, server_port, server_port, len(login_proof), 0)
+    return header + login_proof
+
+
+def _verify_bootstrap_answer(*, payload: bytes, bootstrap_key: bytes, login_proof: bytes) -> bool:
+    """Check whether the client decrypted the challenge, which takes the account's password."""
 
     clear = _decrypt_blowfish_ecb(bootstrap_key, payload)
-    extracted_secret = get_c_string(clear, 8)
-    return extracted_secret == server_secret
+    return clear[8:].split(b'\x00', 1)[0] == login_proof
 
 
 def _build_login_success_payload(
@@ -392,6 +397,7 @@ def _build_login_success_payload(
     server_host: str,
     server_port: int,
     bootstrap_key: bytes,
+    login_proof: bytes,
 ) -> bytes:
     """Build the encrypted bootstrap login-success payload."""
 
@@ -400,10 +406,7 @@ def _build_login_success_payload(
     # decrypted `0x2d` login field against that stored buffer with `strcmp`
     # (`0x002ec7b8..0x002ec7d0`), so the echo is the account name exactly as the
     # signup page saved it as the client's ID.
-    login_bytes = login.encode('utf-8')
-    ip_int = int.from_bytes(socket.inet_aton(server_host), byteorder='big', signed=False)
-    plaintext = struct.pack('>40s6L', login_bytes, ip_int, server_port, server_port, 0, 0, 0)
-    return _encrypt_blowfish_ecb(bootstrap_key, plaintext)
+    return _encrypt_blowfish_ecb(bootstrap_key, _pack_login_success(login, server_host, server_port, login_proof))
 
 
 def _resolve_game_target_host(

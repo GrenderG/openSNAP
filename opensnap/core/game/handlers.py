@@ -1,6 +1,7 @@
 """Game-side login and session handlers."""
 
 from dataclasses import dataclass, replace
+import hmac
 import logging
 import socket
 import struct
@@ -49,23 +50,9 @@ def handle_login_to_kics(context: HandlerContext, message: SnapMessage) -> list[
     handoff = find_handoff(context, message)
     if handoff is None:
         LOGGER.warning(
-            'Ignoring login-to-kics from %s:%d: no bootstrap login matches it.',
+            'Ignoring login-to-kics from %s:%d: no proven bootstrap login matches it.',
             message.endpoint.host,
             message.endpoint.port,
-        )
-        return []
-
-    if handoff.game_identifier and handoff.game_identifier != context.config.server.game_plugin:
-        LOGGER.warning(
-            (
-                'Ignoring login-to-kics from %s:%d: session 0x%08x targets game %r, '
-                'but this server instance is configured for %r.'
-            ),
-            message.endpoint.host,
-            message.endpoint.port,
-            handoff.session_id,
-            handoff.game_identifier,
-            context.config.server.game_plugin,
         )
         return []
 
@@ -146,14 +133,18 @@ def find_handoff(context: HandlerContext, message: SnapMessage) -> SessionHandof
     open the game connection from another port, and may give one public port to
     two consoles while they talk to different server ports. Nor does the header
     session word, the client's own (`0x026407d0` for every console with the
-    default `192.0.2.100:2000` setup); it only serves a payload without a
-    login ID.
+    default `192.0.2.100:2000` setup). The login proof shows the client passed
+    the bootstrap login with the account's password.
     """
 
-    username = parse_kics_login_payload(message.payload).login
-    if username:
-        return context.handoffs.get_by_login(message.endpoint.host, username, context.config.server.game_plugin)
-    return context.handoffs.get(message.session_id)
+    parsed = parse_kics_login_payload(message.payload)
+    handoff = context.handoffs.get_by_login(message.endpoint.host, parsed.login, context.config.server.game_plugin)
+    if handoff is None:
+        return None
+    account = context.accounts.get_by_id(handoff.user_id)
+    if account is None or not hmac.compare_digest(parsed.login_proof, account.login_proof):
+        return None
+    return handoff
 
 
 def _reset_room_state_for_relogin(context: HandlerContext, session) -> None:
@@ -193,9 +184,8 @@ class KicsLoginPayload:
     line_speed: int
     login: str
     region_code: int
-    marker_bb: int
-    marker_dd: int
-    auth_blob: bytes
+    # Login data the client copied from the bootstrap's login success (`Account.login_proof`).
+    login_proof: bytes
     team: str
 
 
@@ -210,9 +200,7 @@ def parse_kics_login_payload(payload: bytes) -> KicsLoginPayload:
         line_speed=_read_u32(payload, 12) & 0xFFFF,
         login=get_c_string(payload, KICS_LOGIN_OFFSET).rstrip(KICS_LOGIN_PADDING),
         region_code=_read_u32(payload, 0x20),
-        marker_bb=_read_u32(payload, 0x24),
-        marker_dd=_read_u32(payload, 0x28),
-        auth_blob=_slice(payload, 0x80, 0x80),
+        login_proof=_slice(payload, 0x28, _read_u32(payload, 0x24)),
         team=get_c_string(payload, 0x128),
     )
 

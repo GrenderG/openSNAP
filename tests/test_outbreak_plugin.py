@@ -39,7 +39,7 @@ from opensnap_app.capcom.protocol import (
     pop_app_frame,
 )
 from opensnap_app.capcom.server import CapcomAppServer
-from tests.support import RecordingDispatcher, create_accounts, login_client_payload, serving
+from tests.support import RecordingDispatcher, create_accounts, kics_login_payload, login_client_payload, serving
 
 OUTBREAK_TITLE_CODE = 0xCAE0
 LOBBY_FLAGS = FLAG_CHANNEL_BITS | FLAG_RELIABLE
@@ -104,7 +104,7 @@ class OutbreakEngineHarness(unittest.TestCase):
             FLAG_CHANNEL_BITS,
         )
         session_id = login[0].session_id
-        kics = bytes(0x128) + _profile(marker) + bytes(14)
+        kics = kics_login_payload(username, 0x128) + _profile(marker) + bytes(14)
         result = self._send((endpoint, session_id), commands.CMD_LOGIN_TO_KICS, kics, FLAG_CHANNEL_BITS)
         self.assertEqual(result[0].command, commands.CMD_RESULT_LOGIN_TO_KICS)
         player = (endpoint, session_id)

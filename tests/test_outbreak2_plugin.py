@@ -26,7 +26,7 @@ from opensnap.protocol.constants import (
 )
 from opensnap.protocol.models import Endpoint, SnapMessage
 from opensnap.storage.factory import create_storage
-from tests.support import create_accounts, login_client_payload, serving
+from tests.support import create_accounts, kics_login_payload, login_client_payload, serving
 
 # `kkLoginClient` title codes (`netwk.bin` NA `0x0059d390`, EU `0x005bd62c`).
 NA_TITLE_CODE = 0xCA19
@@ -132,7 +132,7 @@ class Outbreak2LobbyTests(unittest.TestCase):
             endpoint, 0, commands.CMD_LOGIN_CLIENT, login_client_payload(username.encode(), title_code), FLAG_CHANNEL_BITS
         )
         session_id = login[0].session_id
-        kics = bytes(0x128) + _profile(marker) + bytes(14)
+        kics = kics_login_payload(username, 0x128) + _profile(marker) + bytes(14)
         result = self._send((endpoint, session_id), commands.CMD_LOGIN_TO_KICS, kics, FLAG_CHANNEL_BITS)
         self.assertEqual(result[0].command, commands.CMD_RESULT_LOGIN_TO_KICS)
         player = (endpoint, session_id)
@@ -707,7 +707,7 @@ class Outbreak2LobbyTests(unittest.TestCase):
             endpoint, 0, commands.CMD_LOGIN_CLIENT, login_client_payload(b'jill3', NA_TITLE_CODE), FLAG_CHANNEL_BITS
         )
         check = (endpoint, login[0].session_id)
-        result = self._send(check, commands.CMD_LOGIN_TO_KICS, bytes(0x128) + bytes(14), FLAG_CHANNEL_BITS)
+        result = self._send(check, commands.CMD_LOGIN_TO_KICS, kics_login_payload('jill3', 0x136), FLAG_CHANNEL_BITS)
         self.assertEqual([message.command for message in result], [commands.CMD_RESULT_LOGIN_TO_KICS])
         check = (endpoint, result[0].session_id)
         rows = [row for row in online.list('outbreak2') if row.username == 'jill3']

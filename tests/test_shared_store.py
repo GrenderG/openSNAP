@@ -109,7 +109,10 @@ class SharedStoreContract:
         self.assertEqual(handoffs.get_by_login('10.0.0.1', 'test', 'automodellista').user_id, account.user_id)
         self.assertEqual(handoffs.get_by_login('10.0.0.1', 'other', 'automodellista').user_id, other.user_id)
 
-        handoffs.remove(moved.session_id)
+        # Ending an older login keeps the newer one of the same session.
+        handoffs.remove(second.serial)
+        self.assertEqual(handoffs.get(moved.session_id).serial, moved.serial)
+        handoffs.remove(moved.serial)
         self.assertIsNone(handoffs.get(moved.session_id))
 
     def test_online_players_keep_login_order_areas_and_games_apart(self) -> None:
