@@ -2824,8 +2824,9 @@ class EngineFlowTests(unittest.TestCase):
             '**test** created room **race**.',
             '**test2** joined room **race**.',
             '**test, test2** started a race in room **race**.',
-            '**test2** left room **race**.',
-            '**test** left room **race**.',
+            # Off: too spammy.
+            # '**test2** left room **race**.',
+            # '**test** left room **race**.',
         ])
 
         # A Club Meeting is no race; a console that crashed in it logs in again.
@@ -2838,7 +2839,7 @@ class EngineFlowTests(unittest.TestCase):
             payload=kics_login_payload('test2'),
         )
         self.assertFalse(engine.handle_datagram(_encode(relogin), guest).errors)
-        self.assertEqual(announced(), ['**test2** created room **club**.', '**test2** left room **club**.'])
+        self.assertEqual(announced(), ['**test2** created room **club**.'])  # , '**test2** left room **club**.'
 
     def test_logout_from_a_room_notifies_the_host_and_keeps_the_session(self) -> None:
         # Error exits (`To_ErrorLogOut`, `to_net_warning`) log out without a room leave.

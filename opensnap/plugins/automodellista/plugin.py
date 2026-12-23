@@ -808,7 +808,9 @@ class AutoModellistaPlugin(GamePlugin):
     def _announce_leave(self, context: HandlerContext, room: GameRoom, session_id: int) -> None:
         session = context.sessions.get(session_id)
         if session is not None:
-            self.webhooks.room_left(session.username, room.name)
+            # Off: too spammy.
+            # self.webhooks.room_left(session.username, room.name)
+            pass
 
     def _reset_post_game_state(self, room_id: int) -> None:
         """Drop tracked post-game state for one room."""
