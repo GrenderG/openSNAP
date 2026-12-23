@@ -1,5 +1,6 @@
 """Game room state management."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
@@ -23,6 +24,9 @@ class RoomRegistry:
     def __init__(self) -> None:
         self._rooms: dict[int, GameRoom] = {}
         self._next_id = 1
+        # Called with the room and session id whenever a member leaves, on any
+        # path (leave, logout, timeout, new login).
+        self.on_leave: Callable[[GameRoom, int], None] | None = None
 
     def create_room(
         self,
@@ -80,9 +84,12 @@ class RoomRegistry:
         if room is None:
             return
 
+        was_member = session_id in room.members
         room.members.discard(session_id)
         if not room.members:
             self._rooms.pop(room_id, None)
+        if was_member and self.on_leave is not None:
+            self.on_leave(room, session_id)
 
     def set_rules(self, room_id: int, rules: int) -> None:
         """Replace the room rules word."""

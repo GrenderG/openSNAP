@@ -31,6 +31,30 @@ AM_RANK_COURSE_BOARDS = tuple(chr(ord('A') + stage) for stage in range(17))
 AM_RANK_COURSE_ROWS = 10
 AM_RANK_EVENT_BOARD = 'R'
 AM_RANK_EVENT_ROWS = 50
+# Course of each board. `kari_ranking_strings` titles `BsRanking[stage]` with
+# `net_stage_name_tbl[stage]`: release 0x00299b00 / 0x00373190, Beta1
+# 0x002e0f50 / 0x003dd420, same names. Board `R` is titled "Ranking of an
+# event race."
+AM_RANK_BOARD_NAMES = {
+    'A': 'US Speed Way',
+    'B': 'Suzuka',
+    'C': 'US Dirt Track',
+    'D': 'Rokko Hill Climb',
+    'E': 'Rokko Downhill',
+    'F': 'E.Tokyo(Fine)',
+    'G': 'E.Tokyo(Fine) <R>',
+    'H': 'W.Tokyo',
+    'I': 'W.Tokyo <R>',
+    'J': 'E.Tokyo(Rain)',
+    'K': 'E.Tokyo(Rain) <R>',
+    'L': 'Osaka Hi.Way',
+    'M': 'Osaka Hi.Way <R>',
+    'N': 'Akagi Hill Climb',
+    'O': 'Akagi Downhill',
+    'P': 'Tamiya',
+    'Q': 'Tamiya <R>',
+    AM_RANK_EVENT_BOARD: 'Event race',
+}
 AM_RANK_TEXT_SIZE = 15
 AM_RANK_MAX_LAP_MS = 99 * 60_000 + 59_999
 
@@ -261,7 +285,7 @@ class AutoModellistaRankings:
         )
         self._logger.info('Stored %s lap %s ms on course %s.', account.username, lap_ms, course)
         if not best or lap_ms < best[0].score:
-            self._webhooks.course_record(account.username, team, course, lap_ms)
+            self._webhooks.course_record(account.username, team, AM_RANK_BOARD_NAMES[course], lap_ms)
 
     def page(self) -> str:
         """Render the current boards."""

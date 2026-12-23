@@ -338,7 +338,8 @@ Announcements posted to each game's own webhook, for example a Discord channel's
 
 - Every game server: it has started.
 - Monster Hunter (Capcom APP): the Market day and the Event quest, at each date change.
-- Auto Modellista (web): a lap upload that sets a new course record (courses named by board letter).
+- Auto Modellista (game server): a player creating, joining or leaving a room, and a race starting, with its players.
+- Auto Modellista (web): a lap upload that sets a new course record.
 - Resident Evil Outbreak, File#2 and the beta (game server): a room starting a scenario, with its players.
 
 Settings:

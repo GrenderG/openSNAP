@@ -2,12 +2,15 @@
 
 from collections.abc import Collection
 from dataclasses import replace
+from functools import partial
 import logging
 import struct
 
 from opensnap.core.context import HandlerContext
+from opensnap.core.rooms import GameRoom
 from opensnap.core.router import CommandRouter
 from opensnap.core.sessions import Session
+from opensnap.plugins.automodellista.webhooks import AutoModellistaWebhooks
 from opensnap.plugins.base import GamePlugin, SnapTitle
 from opensnap.plugins.common import (
     USER_ATTRIBUTE_TOKEN,
@@ -52,6 +55,8 @@ ROOM_PASSWORD_EMPTY_SENTINELS = frozenset({'No PW'})
 # entries on every call, so the list is one reply that fits the 896-byte
 # receive buffer.
 MAX_LISTED_ROOMS = 24
+# Club Meeting shares cars on its own map: its start is not a race.
+CLUB_MEETING_LOBBY_ID = 20
 
 
 class AutoModellistaPlugin(GamePlugin):
@@ -77,6 +82,8 @@ class AutoModellistaPlugin(GamePlugin):
     room_callback_flags = FLAG_ROOM | FLAG_RESPONSE | FLAG_RELIABLE
     lobby_chat_flags = TYPE_LOBBY_RELAY | FLAG_RESPONSE
     room_chat_flags = TYPE_ROOM_RELAY | FLAG_RESPONSE
+    webhooks_class = AutoModellistaWebhooks
+    webhooks: AutoModellistaWebhooks
 
     def __init__(self) -> None:
         self._room_game_states: dict[int, RoomGameState] = {}
@@ -91,7 +98,7 @@ class AutoModellistaPlugin(GamePlugin):
     def register_handlers(self, router: CommandRouter, context: HandlerContext) -> None:
         """Register plugin handlers."""
 
-        del context
+        context.rooms.on_leave = partial(self._announce_leave, context)
         router.register(commands.CMD_QUERY_LOBBIES, self._handle_query_lobbies)
         router.register(commands.CMD_QUERY_ATTRIBUTE, self._handle_query_attribute)
         router.register(commands.CMD_QUERY_GAME_ROOMS, self._handle_query_game_rooms)
@@ -328,6 +335,7 @@ class AutoModellistaPlugin(GamePlugin):
         )
         context.sessions.set_room(session.session_id, room.room_id)
         self._reset_post_game_state(room.room_id)
+        self.webhooks.room_created(session.username, room.name)
         return [self._create_room_result(context, message, session, room.room_id)]
 
     def _create_room_result(
@@ -424,6 +432,7 @@ class AutoModellistaPlugin(GamePlugin):
             if success:
                 context.sessions.set_room(session.session_id, room_id)
                 self._reset_post_game_state(room_id)
+                self.webhooks.room_joined(session.username, room.name)
                 callbacks = _build_room_join_callbacks(
                     context=context,
                     joining_session=session,
@@ -728,6 +737,7 @@ class AutoModellistaPlugin(GamePlugin):
             return []
 
         if tag is GameTags.GAME_START:
+            self._announce_race_start(context, session)
             self._started_rooms.add(room_id)
             self._reset_post_game_state(room_id)
             self._room_game_states[room_id] = RoomGameState.SYNC_STARTED
@@ -784,6 +794,21 @@ class AutoModellistaPlugin(GamePlugin):
                 )
             )
         return messages
+
+    def _announce_race_start(self, context: HandlerContext, session: Session) -> None:
+        """Announce a room's race once, however often its start is received."""
+
+        room = context.rooms.get(session.room_id)
+        if room is None or room.room_id in self._started_rooms or room.lobby_id == CLUB_MEETING_LOBBY_ID:
+            return
+        self.webhooks.race_started(
+            room.name, [member.username for member in context.sessions.list_room_members(room.room_id)]
+        )
+
+    def _announce_leave(self, context: HandlerContext, room: GameRoom, session_id: int) -> None:
+        session = context.sessions.get(session_id)
+        if session is not None:
+            self.webhooks.room_left(session.username, room.name)
 
     def _reset_post_game_state(self, room_id: int) -> None:
         """Drop tracked post-game state for one room."""

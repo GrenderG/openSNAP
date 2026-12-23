@@ -131,7 +131,7 @@ class GameAnnouncementTests(unittest.TestCase):
         self.assertEqual([event.data['lap_ms'] for event in self.dispatcher.events], [83_456, 81_002])
         self.assertEqual(
             self.dispatcher.events[1].content,
-            '>>> New course record on **course D**: **rival** [TEAM] with **1\'21"002**!',
+            '>>> New course record on **Rokko Hill Climb**: **rival** [TEAM] with **1\'21"002**!',
         )
 
 

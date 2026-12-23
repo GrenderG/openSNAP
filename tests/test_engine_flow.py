@@ -31,7 +31,7 @@ from opensnap.protocol.constants import (
 )
 from opensnap.protocol.fields import get_c_string, get_u32
 from opensnap.protocol.models import Endpoint, SnapMessage
-from tests.support import create_accounts, login_client_payload, serving
+from tests.support import RecordingDispatcher, create_accounts, login_client_payload, serving
 
 
 class EngineFlowTests(unittest.TestCase):
@@ -2780,6 +2780,57 @@ class EngineFlowTests(unittest.TestCase):
         room = engine._rooms.get(room_id)  # noqa: SLF001
         assert room is not None
         self.assertEqual(room.members, {host_session})
+
+    def test_rooms_and_race_starts_are_announced(self) -> None:
+        plugin = AutoModellistaPlugin()
+        dispatcher = RecordingDispatcher()
+        plugin.attach_webhooks(dispatcher)
+        engine = SnapProtocolEngine(config=self._config, plugin=plugin)
+        host = Endpoint(host='127.0.0.1', port=50049)
+        guest = Endpoint(host='127.0.0.1', port=50051)
+        host_session = _create_session_via_login(engine, host, 'test')
+        guest_session = _create_session_via_login(engine, guest, 'test2')
+
+        def send(endpoint: Endpoint, session_id: int, sequence: int, command: int, payload: bytes = b'') -> None:
+            message = SnapMessage(
+                endpoint=endpoint, type_flags=FLAG_ROOM, packet_number=0, command=command, session_id=session_id,
+                sequence_number=sequence, acknowledge_number=0, payload=payload,
+            )
+            self.assertFalse(engine.handle_datagram(_encode(message), endpoint).errors)
+
+        def announced() -> list[str]:
+            texts = [event.content.removeprefix('>>> ') for event in dispatcher.events]
+            dispatcher.events.clear()
+            return texts
+
+        _join_lobby(engine, host, host_session, lobby_id=1, sequence=3)
+        _join_lobby(engine, guest, guest_session, lobby_id=1, sequence=3)
+        room_id = _create_room(engine, host, host_session, sequence=4, room_name='race')
+        # The second join finds the player already in the room.
+        for sequence in (4, 5):
+            _join_room(engine, guest, guest_session, room_id=room_id, sequence=sequence)
+        for sequence in (5, 6):
+            send(host, host_session, sequence, commands.CMD_SEND, struct.pack('>H', 0x8001))
+        send(guest, guest_session, 6, commands.CMD_LEAVE)
+        engine.handle_transport_timeout(host, host_session)
+        self.assertEqual(announced(), [
+            '**test** created room **race**.',
+            '**test2** joined room **race**.',
+            '**test, test2** started a race in room **race**.',
+            '**test2** left room **race**.',
+            '**test** left room **race**.',
+        ])
+
+        # A Club Meeting is no race; a console that crashed in it logs in again.
+        _join_lobby(engine, guest, guest_session, lobby_id=20, sequence=7)
+        _create_room(engine, guest, guest_session, sequence=8, room_name='club')
+        send(guest, guest_session, 9, commands.CMD_SEND, struct.pack('>H', 0x8001))
+        relogin = SnapMessage(
+            endpoint=guest, type_flags=FLAG_CHANNEL_BITS, packet_number=0, command=commands.CMD_LOGIN_TO_KICS,
+            session_id=guest_session, sequence_number=10, acknowledge_number=0, payload=bytes(0x130),
+        )
+        self.assertFalse(engine.handle_datagram(_encode(relogin), guest).errors)
+        self.assertEqual(announced(), ['**test2** created room **club**.', '**test2** left room **club**.'])
 
     def test_logout_from_a_room_notifies_the_host_and_keeps_the_session(self) -> None:
         # Error exits (`To_ErrorLogOut`, `to_net_warning`) log out without a room leave.
