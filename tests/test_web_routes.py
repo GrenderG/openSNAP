@@ -594,7 +594,7 @@ class WebRouteTests(unittest.TestCase):
         self.assertEqual(rule_response.status_code, 200)
         rule_page = rule_response.get_data(as_text=True)
         self.assertIn('AM-USA-GAME-RULE', rule_page)
-        self.assertIn('"00000a0000080f00010000000000000000280000000000000000"', rule_page)
+        self.assertIn('"00000a0002080f00010000000000000000280000000000000000"', rule_page)
 
         taboo_response = client.get('/amusa/taboo.html')
         self.assertEqual(taboo_response.status_code, 404)
@@ -614,14 +614,14 @@ class WebRouteTests(unittest.TestCase):
         self.assertEqual(release_rule.status_code, 200)
         self.assertIn('AM-USA-GAME-RULE', release_rule.get_data(as_text=True))
         self.assertIn(
-            '"00000a0000080f000100000000000000000000280000000000000000"',
+            '"00000a0002080f000100000000000000000000280000000000000000"',
             release_rule.get_data(as_text=True),
         )
 
         beta_rule = client.get('/amusa/rule.html')
         self.assertEqual(beta_rule.status_code, 200)
         self.assertIn(
-            '"00000a0000080f00010000000000000000280000000000000000"',
+            '"00000a0002080f00010000000000000000280000000000000000"',
             beta_rule.get_data(as_text=True),
         )
 

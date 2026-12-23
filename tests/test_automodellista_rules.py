@@ -29,15 +29,19 @@ class AutoModellistaRuleSerializationTests(unittest.TestCase):
         self.assertEqual(
             build_am_rule_csv_rows(),
             (
-                '00000a0000080f000100000000000000000000280000000700000000',
-                '00000a0000080f000100000000000000000000280000000000000000',
-                '00000a0000080f000100000000000000000000280000000000000000',
+                '00000a0002080f000100000000000000000000280000000700000000',
+                '00000a0002080f000100000000000000000000280000000000000000',
+                '00000a0002080f000100000000000000000000280000000000000000',
                 '00000a0000030f000100000000000000000000280000000000000100',
-                '0000000000000f000100000000000000000000110000000000000000',
+                '0000000002000f000100000000000000000000110000000000000000',
                 performance.hex(),
                 '00',
             ),
         )
+
+    def test_garage_life_cars_are_allowed_everywhere_but_event(self) -> None:
+        rows = [bytes.fromhex(row) for row in build_am_rule_csv_rows()[:5]]
+        self.assertEqual([row[4] for row in rows], [2, 2, 2, 0, 2])
 
     def test_rule_page_preserves_marker_and_profile_comments(self) -> None:
         page = build_am_rule_page()
@@ -145,9 +149,9 @@ class AutoModellistaBeta1RuleSerializationTests(unittest.TestCase):
         self.assertEqual(
             build_ambeta1_rule_csv_rows(),
             (
-                '00000a0000080f00010000000000000000280000000300000000',
-                '00000a0000080f00010000000000000000280000000000000000',
-                '00000a0000080f00010000000000000000280000000000000000',
+                '00000a0002080f00010000000000000000280000000300000000',
+                '00000a0002080f00010000000000000000280000000000000000',
+                '00000a0002080f00010000000000000000280000000000000000',
             ),
         )
 
@@ -156,7 +160,7 @@ class AutoModellistaBeta1RuleSerializationTests(unittest.TestCase):
         self.assertIn('<!--AM-USA-GAME-RULE-->', page)
         self.assertIn('<!-- 0 Mountain -->', page)
         self.assertIn('<!-- 2 Circuit -->', page)
-        self.assertIn('"00000a0000080f00010000000000000000280000000000000000"', page)
+        self.assertIn('"00000a0002080f00010000000000000000280000000000000000"', page)
         self.assertTrue(page.endswith('</html>\n'))
 
     def test_beta1_serializer_packs_player_defaults_at_offset_17(self) -> None:

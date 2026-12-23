@@ -8,6 +8,7 @@ from opensnap_web.games.automodellista.rules import (
     AM_RULE_DEFAULT_INDEX_STANDARD_NEEDED_PLAYERS,
     AM_RULE_EDIT_MASK_STOCK_EDITABLE,
     AM_RULE_FINISH_GRACE_SECONDS_STOCK,
+    AM_RULE_GARAGE_CARS_ANY,
     AM_RULE_LAP_SEED_STOCK,
     AM_RULE_STANDARD_MAX_PEOPLE_EDITABLE_OVERRIDE,
     apply_byte_overrides,
@@ -47,6 +48,14 @@ AM_BETA1_RULE_ROW_FIELDS = {
         'offset': 2,
         'meaning': 'Patched in `To_ReadyBattle` from current course selection mapping.',
     },
+    'garage_cars': {
+        'offset': 4,
+        'meaning': (
+            'Garage Life cars (`Subgarage` in the car select): 0=none, 1=only cars with '
+            'their original engine, 2=any. `net_select_init2_rule` (0x002614fc) turns it into '
+            'the `maker_select_move` gate and the `car_list_select` engine check (0x002143ec).'
+        ),
+    },
     'finish_grace_seconds': {
         'offset': 6,
         'meaning': (
@@ -80,6 +89,7 @@ AM_BETA1_RULE_ROW_FIELDS = {
 }
 
 AM_BETA1_RULE_OFFSET_COURSE_MODE_SEED = int(AM_BETA1_RULE_ROW_FIELDS['course_mode_seed']['offset'])
+AM_BETA1_RULE_OFFSET_GARAGE_CARS = int(AM_BETA1_RULE_ROW_FIELDS['garage_cars']['offset'])
 AM_BETA1_RULE_OFFSET_FINISH_GRACE_SECONDS = int(AM_BETA1_RULE_ROW_FIELDS['finish_grace_seconds']['offset'])
 AM_BETA1_RULE_OFFSET_LAP_SEED = int(AM_BETA1_RULE_ROW_FIELDS['lap_seed']['offset'])
 AM_BETA1_RULE_OFFSET_EDIT_MASK = int(AM_BETA1_RULE_ROW_FIELDS['edit_mask']['offset'])
@@ -89,6 +99,7 @@ AM_BETA1_RULE_FIELD_MY_PERFORMANCE = 'my_performance'
 
 AM_BETA1_RULE_SCALAR_FIELD_OFFSETS = {
     'course_mode_seed': AM_BETA1_RULE_OFFSET_COURSE_MODE_SEED,
+    'garage_cars': AM_BETA1_RULE_OFFSET_GARAGE_CARS,
     'finish_grace_seconds': AM_BETA1_RULE_OFFSET_FINISH_GRACE_SECONDS,
     'lap_seed': AM_BETA1_RULE_OFFSET_LAP_SEED,
     'edit_mask': AM_BETA1_RULE_OFFSET_EDIT_MASK,
@@ -102,6 +113,7 @@ AM_BETA1_RULE_PACKED_FIELD_MAX_PEOPLE_DEFAULT_COUNT = 'max_people_default_count'
 AM_BETA1_RULE_KNOWN_OFFSETS = frozenset(
     (
         AM_BETA1_RULE_OFFSET_COURSE_MODE_SEED,
+        AM_BETA1_RULE_OFFSET_GARAGE_CARS,
         AM_BETA1_RULE_OFFSET_FINISH_GRACE_SECONDS,
         AM_BETA1_RULE_OFFSET_LAP_SEED,
         AM_BETA1_RULE_OFFSET_EDIT_MASK,
@@ -257,6 +269,7 @@ AM_BETA1_RULE_TEMPLATE_NAME_NORMAL = 'normal'
 #
 # Known semantic defaults:
 # - +2  course_mode_seed = 0x0A
+# - +4  garage_cars      = 0x02 (any Garage Life car)
 # - +5  lap_seed         = 0x08
 # - +6  finish_grace_seconds = 0x0F
 # - +8  edit_mask        = 0x01
@@ -271,6 +284,7 @@ AM_BETA1_RULE_TEMPLATE_NAME_NORMAL = 'normal'
 #   `No. of People` behavior with release-style standard profiles.
 AM_BETA1_RULE_TEMPLATE_NORMAL = {
     'course_mode_seed': AM_RULE_COURSE_MODE_SEED_STOCK,
+    'garage_cars': AM_RULE_GARAGE_CARS_ANY,
     'lap_seed': AM_RULE_LAP_SEED_STOCK,
     'finish_grace_seconds': AM_RULE_FINISH_GRACE_SECONDS_STOCK,
     'edit_mask': AM_RULE_EDIT_MASK_STOCK_EDITABLE,

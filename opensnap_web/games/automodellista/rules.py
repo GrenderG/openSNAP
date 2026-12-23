@@ -58,6 +58,16 @@ AM_RULE_ROW_FIELDS = {
         'format': 'u8',
         'meaning': 'Course mode seed selected by menu/runtime mapping logic.',
     },
+    'garage_cars': {
+        'offset': 4,
+        'size': 1,
+        'format': 'u8',
+        'meaning': (
+            'Garage Life cars (`Subgarage` in the online car select): 0=none, 1=only cars '
+            'with their original engine, 2=any (`net_select_init2_rule` 0x0021b8d8, '
+            '`car_sel_limit_check` 0x0022d510).'
+        ),
+    },
     'finish_grace_seconds': {
         'offset': 6,
         'size': 1,
@@ -100,6 +110,7 @@ AM_RULE_ROW_FIELDS = {
 }
 
 AM_RULE_OFFSET_COURSE_MODE_SEED = int(AM_RULE_ROW_FIELDS['course_mode_seed']['offset'])
+AM_RULE_OFFSET_GARAGE_CARS = int(AM_RULE_ROW_FIELDS['garage_cars']['offset'])
 AM_RULE_OFFSET_FINISH_GRACE_SECONDS = int(AM_RULE_ROW_FIELDS['finish_grace_seconds']['offset'])
 AM_RULE_OFFSET_LAP_SEED = int(AM_RULE_ROW_FIELDS['lap_seed']['offset'])
 AM_RULE_OFFSET_EDIT_MASK = int(AM_RULE_ROW_FIELDS['edit_mask']['offset'])
@@ -129,6 +140,7 @@ AM_MY_PERFORMANCE = 7
 AM_RULE_KNOWN_OFFSETS = frozenset(
     (
         AM_RULE_OFFSET_COURSE_MODE_SEED,
+        AM_RULE_OFFSET_GARAGE_CARS,
         AM_RULE_OFFSET_FINISH_GRACE_SECONDS,
         AM_RULE_OFFSET_LAP_SEED,
         AM_RULE_OFFSET_EDIT_MASK,
@@ -144,6 +156,7 @@ AM_RULE_UNKNOWN_OFFSETS = tuple(
 # Semantic scalar fields map to one byte each.
 AM_RULE_SCALAR_FIELD_OFFSETS = {
     'course_mode_seed': AM_RULE_OFFSET_COURSE_MODE_SEED,
+    'garage_cars': AM_RULE_OFFSET_GARAGE_CARS,
     'finish_grace_seconds': AM_RULE_OFFSET_FINISH_GRACE_SECONDS,
     'lap_seed': AM_RULE_OFFSET_LAP_SEED,
     'edit_mask': AM_RULE_OFFSET_EDIT_MASK,
@@ -161,6 +174,8 @@ AM_RULE_PACKED_FIELD_MAX_PEOPLE_DEFAULT_COUNT = 'max_people_default_count'
 
 # Stock constants from observed AM-USA-GAME-RULE seed rows.
 AM_RULE_COURSE_MODE_SEED_STOCK = 0x0A
+AM_RULE_GARAGE_CARS_NONE = 0x00
+AM_RULE_GARAGE_CARS_ANY = 0x02
 AM_RULE_LAP_SEED_STOCK = 0x08
 AM_RULE_FINISH_GRACE_SECONDS_STOCK = 0x0F
 # Event profile uses a separate lap branch in `set_netrule_normal`:
@@ -218,6 +233,7 @@ AM_RULE_TEMPLATE_NAME_BLANK = 'blank'
 # Template used by stock Mountain/City/Circuit rows.
 # Byte-level defaults:
 # - +2  (`course_mode_seed`) = 0x0A
+# - +4  (`garage_cars`) = 0x02 (any Garage Life car)
 # - +5  (`lap_seed`) = 0x08
 # - +6  (`finish_grace_seconds`) = 0x0F
 # - +8  (`edit_mask`) = 0x01
@@ -225,6 +241,7 @@ AM_RULE_TEMPLATE_NAME_BLANK = 'blank'
 # - +26 (`event_flag`) = 0
 AM_RULE_TEMPLATE_NORMAL = {
     'course_mode_seed': AM_RULE_COURSE_MODE_SEED_STOCK,
+    'garage_cars': AM_RULE_GARAGE_CARS_ANY,
     'lap_seed': AM_RULE_LAP_SEED_STOCK,
     'finish_grace_seconds': AM_RULE_FINISH_GRACE_SECONDS_STOCK,
     'edit_mask': AM_RULE_EDIT_MASK_STOCK_EDITABLE,
@@ -489,6 +506,9 @@ AM_GAME_RULE_CONFIG = {
                 # byte +5 as a 1-based lap seed and then locks lap to that
                 # resulting min/max value. `0x03` yields locked lap=3.
                 'lap_seed': AM_RULE_LAP_SEED_EVENT_LOCKED_THREE,
+                # Garage Life cars stay off in Event races. Club Meeting reads
+                # this row for its menu only; its car select follows row 4.
+                'garage_cars': AM_RULE_GARAGE_CARS_NONE,
                 # Byte +19 high nibble -> Needed players default index.
                 # Byte +19 low nibble -> No. of People default index.
                 # Stock event row is 0x44, but Clubmeeting runtime consumes this
@@ -505,6 +525,7 @@ AM_GAME_RULE_CONFIG = {
             'label': 'Clubmeeting active runtime',
             'template': AM_RULE_TEMPLATE_NAME_BLANK,
             'field_overrides': {
+                'garage_cars': AM_RULE_GARAGE_CARS_ANY,
                 'finish_grace_seconds': AM_RULE_FINISH_GRACE_SECONDS_STOCK,
                 # Release `player_gallery` (`Start -> Triangle`) gates
                 # `netmsg_push_chat` on runtime byte `0x4abd7a`, which comes
