@@ -94,6 +94,43 @@ class ServerRoleTests(unittest.TestCase):
         assert rebound_session is not None
         self.assertEqual(rebound_session.endpoint, game_endpoint)
 
+    def test_two_consoles_behind_one_nat_keep_their_own_sessions(self) -> None:
+        # Public ports of two AM Beta1 consoles in a live capture (2026-12-23): the
+        # NAT reuses a port already in game for the other console's bootstrap
+        # login, as that goes to another server port.
+        create_accounts(self._config, 'second')
+        bootstrap = SnapProtocolEngine(config=self._config, role='bootstrap')
+        game = SnapProtocolEngine(config=self._config, plugin=AutoModellistaPlugin(), role='game')
+        port_2000 = Endpoint(host='198.51.100.7', port=2000)
+        port_1024 = Endpoint(host='198.51.100.7', port=1024)
+
+        def login(username: bytes, bootstrap_endpoint: Endpoint, game_endpoint: Endpoint) -> None:
+            request = _login_request(bootstrap_endpoint, login_client_payload(username))
+            self.assertTrue(bootstrap.handle_datagram(_encode(request), bootstrap_endpoint).messages)
+            enter_game(username, game_endpoint)
+
+        def enter_game(username: bytes, endpoint: Endpoint) -> None:
+            payload = bytearray(0x130)
+            payload[16:16 + len(username)] = username
+            kics = replace(_login_request(endpoint, bytes(payload)), command=commands.CMD_LOGIN_TO_KICS,
+                           session_id=0x026407D0)
+            self.assertTrue(game.handle_datagram(_encode(kics), endpoint).messages)
+
+        def players() -> dict[int, str]:
+            return {session.endpoint.port: session.username for session in game._sessions.all()}
+
+        login(b'test', port_2000, port_2000)
+        login(b'second', port_2000, port_1024)
+        self.assertEqual(players(), {2000: 'test', 1024: 'second'})
+
+        # The first console logs in again, its bootstrap login on the second's port.
+        login(b'test', port_1024, port_2000)
+        self.assertEqual(players(), {2000: 'test', 1024: 'second'})
+
+        # Entering the game server again continues the console's own login.
+        enter_game(b'second', port_1024)
+        self.assertEqual(players(), {2000: 'test', 1024: 'second'})
+
     def test_bootstrap_role_rejects_game_only_login_to_kics_handler(self) -> None:
         engine = SnapProtocolEngine(config=self._config, role='bootstrap')
         endpoint = Endpoint(host='127.0.0.1', port=50012)

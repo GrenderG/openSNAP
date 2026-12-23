@@ -174,11 +174,8 @@ class SqlSessionHandoffStore:
         self._connection = connection
 
     def issue(self, endpoint: Endpoint, account: Account, *, game_identifier: str) -> SessionHandoff:
-        session_id = create_session_id(endpoint.host, account)
-        self._connection.execute(
-            'DELETE FROM session_handoffs WHERE session_id = ? OR (host = ? AND port = ?)',
-            (session_id, endpoint.host, endpoint.port),
-        )
+        session_id = create_session_id(endpoint.host, account, game_identifier)
+        self.remove(session_id)
         serial = self._connection.insert(
             (
                 'INSERT INTO session_handoffs '
@@ -208,19 +205,11 @@ class SqlSessionHandoffStore:
             self._connection.query_one('SELECT * FROM session_handoffs WHERE session_id = ?', (session_id,))
         )
 
-    def get_by_endpoint(self, endpoint: Endpoint) -> SessionHandoff | None:
+    def get_by_login(self, host: str, username: str, game_identifier: str) -> SessionHandoff | None:
         return _handoff_from_row(
             self._connection.query_one(
-                'SELECT * FROM session_handoffs WHERE host = ? AND port = ?',
-                (endpoint.host, endpoint.port),
-            )
-        )
-
-    def get_by_login(self, host: str, username: str) -> SessionHandoff | None:
-        return _handoff_from_row(
-            self._connection.query_one(
-                'SELECT * FROM session_handoffs WHERE host = ? AND username = ? ORDER BY serial DESC',
-                (host, username),
+                'SELECT * FROM session_handoffs WHERE host = ? AND username = ? AND game = ? ORDER BY serial DESC',
+                (host, username, game_identifier),
             )
         )
 

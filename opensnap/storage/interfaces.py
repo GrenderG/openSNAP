@@ -50,7 +50,7 @@ class SessionHandoffStore(Protocol):
     """Shared bootstrap-to-game session handoff interface."""
 
     def issue(self, endpoint: Endpoint, account: Account, *, game_identifier: str) -> SessionHandoff:
-        """Record a new login, replacing earlier handoffs of the session or endpoint."""
+        """Record a new login, replacing the session's earlier handoff."""
 
     def set_sequence(self, session_id: int, sequence_number: int) -> None:
         """Record the bootstrap's last unreliable sequence for one session."""
@@ -58,11 +58,8 @@ class SessionHandoffStore(Protocol):
     def get(self, session_id: int) -> SessionHandoff | None:
         """Get handoff by session id."""
 
-    def get_by_endpoint(self, endpoint: Endpoint) -> SessionHandoff | None:
-        """Get handoff by client endpoint."""
-
-    def get_by_login(self, host: str, username: str) -> SessionHandoff | None:
-        """Get the newest handoff of one account logged in from one client host."""
+    def get_by_login(self, host: str, username: str, game_identifier: str) -> SessionHandoff | None:
+        """Get the newest handoff of one account logged in to one game from one client host."""
 
     def remove(self, session_id: int) -> None:
         """Remove one handoff."""

@@ -241,11 +241,12 @@ class SessionRegistry:
         return session.endpoint
 
 
-def create_session_id(host: str, account: Account) -> int:
-    """Create deterministic session id compatible with observed behavior."""
+def create_session_id(host: str, account: Account, game_identifier: str) -> int:
+    """Create the deterministic session id of one account in one game from one client host."""
 
     digest = hashlib.md5()
     digest.update(host.encode('utf-8'))
     digest.update(account.username.encode('utf-8'))
     digest.update(account.session_material.encode('utf-8'))
+    digest.update(game_identifier.encode('utf-8'))
     return int(digest.hexdigest()[:8], 16)

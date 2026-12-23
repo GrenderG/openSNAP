@@ -83,20 +83,31 @@ class SharedStoreContract:
         handoffs.set_sequence(first.session_id, 2)
         stored = handoffs.get(first.session_id)
         self.assertEqual((stored.serial, stored.sequence_number, stored.game_identifier), (first.serial, 2, 'automodellista'))
-        self.assertEqual(handoffs.get_by_endpoint(endpoint), stored)
 
         # A new login replaces the handoff and gets a new serial.
-        second = handoffs.issue(endpoint, account, game_identifier='monsterhunter')
+        second = handoffs.issue(endpoint, account, game_identifier='automodellista')
         self.assertEqual(second.session_id, first.session_id)
         self.assertGreater(second.serial, first.serial)
         self.assertEqual(handoffs.get(first.session_id).sequence_number, 0)
 
         # A login from another endpoint of the same client host keeps one row per session id.
-        moved = handoffs.issue(Endpoint(host='10.0.0.1', port=2001), account, game_identifier='monsterhunter')
-        self.assertIsNone(handoffs.get_by_endpoint(endpoint))
+        moved = handoffs.issue(Endpoint(host='10.0.0.1', port=2001), account, game_identifier='automodellista')
         self.assertEqual(handoffs.get(moved.session_id).endpoint.port, 2001)
-        self.assertEqual(handoffs.get_by_login('10.0.0.1', 'test'), handoffs.get(moved.session_id))
-        self.assertIsNone(handoffs.get_by_login('10.0.0.2', 'test'))
+        self.assertEqual(handoffs.get_by_login('10.0.0.1', 'test', 'automodellista'), handoffs.get(moved.session_id))
+        self.assertIsNone(handoffs.get_by_login('10.0.0.2', 'test', 'automodellista'))
+
+        # The same account in another game is a separate login.
+        self.assertIsNone(handoffs.get_by_login('10.0.0.1', 'test', 'monsterhunter'))
+        hunter = handoffs.issue(moved.endpoint, account, game_identifier='monsterhunter')
+        self.assertNotEqual(hunter.session_id, moved.session_id)
+        self.assertEqual(handoffs.get_by_login('10.0.0.1', 'test', 'automodellista').serial, moved.serial)
+        self.assertEqual(handoffs.get_by_login('10.0.0.1', 'test', 'monsterhunter').serial, hunter.serial)
+
+        # Another account behind the same NAT may log in from the same public port.
+        other = self.storage.accounts.create_user('other', '1111')
+        handoffs.issue(moved.endpoint, other, game_identifier='automodellista')
+        self.assertEqual(handoffs.get_by_login('10.0.0.1', 'test', 'automodellista').user_id, account.user_id)
+        self.assertEqual(handoffs.get_by_login('10.0.0.1', 'other', 'automodellista').user_id, other.user_id)
 
         handoffs.remove(moved.session_id)
         self.assertIsNone(handoffs.get(moved.session_id))

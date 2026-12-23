@@ -1,6 +1,6 @@
 """Game-side login and session handlers."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 import socket
 import struct
@@ -49,7 +49,7 @@ def handle_login_to_kics(context: HandlerContext, message: SnapMessage) -> list[
     handoff = find_handoff(context, message)
     if handoff is None:
         LOGGER.warning(
-            'Ignoring login-to-kics from %s:%d: no authenticated session is bound to this endpoint.',
+            'Ignoring login-to-kics from %s:%d: no bootstrap login matches it.',
             message.endpoint.host,
             message.endpoint.port,
         )
@@ -90,8 +90,10 @@ def handle_login_to_kics(context: HandlerContext, message: SnapMessage) -> list[
     # A new bootstrap login starts a runtime session continuing the bootstrap's
     # unreliable numbering. A repeated KICS of the same login keeps its
     # unreliable counter and, like the client, restarts the reliable ones.
+    # It is bound to the port this login came from: the bootstrap's may be in
+    # use here by another console behind the same NAT.
     if session is None or session.handoff_serial != handoff.serial:
-        session = context.sessions.adopt(handoff)
+        session = context.sessions.adopt(replace(handoff, endpoint=message.endpoint))
     context.sessions.restart_reliable(session.session_id)
 
     if session.endpoint != message.endpoint:
@@ -139,18 +141,19 @@ def handle_login_to_kics(context: HandlerContext, message: SnapMessage) -> list[
 def find_handoff(context: HandlerContext, message: SnapMessage) -> SessionHandoff | None:
     """Find the bootstrap login that one `kkLoginToKICS` continues.
 
-    The header session word is the client's own (`0x026407d0` for every
-    console with the default `192.0.2.100:2000` setup), and the source port
-    may differ from the bootstrap's: emulators and some NATs open the game
-    connection from a new port (`logincapture.pcapng`: bootstrap from 61357,
-    KICS from 61358). The client host and login ID still identify the login.
+    The client host, login ID and game identify the login, so one account can
+    play two games at once. The bootstrap's source port does not: a NAT may
+    open the game connection from another port, and may give one public port to
+    two consoles while they talk to different server ports. Nor does the header
+    session word, the client's own (`0x026407d0` for every console with the
+    default `192.0.2.100:2000` setup); it only serves a payload without a
+    login ID.
     """
 
-    handoff = context.handoffs.get(message.session_id) or context.handoffs.get_by_endpoint(message.endpoint)
-    if handoff is not None:
-        return handoff
     username = parse_kics_login_payload(message.payload).login
-    return context.handoffs.get_by_login(message.endpoint.host, username) if username else None
+    if username:
+        return context.handoffs.get_by_login(message.endpoint.host, username, context.config.server.game_plugin)
+    return context.handoffs.get(message.session_id)
 
 
 def _reset_room_state_for_relogin(context: HandlerContext, session) -> None:
