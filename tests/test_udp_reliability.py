@@ -44,6 +44,7 @@ class UdpReliabilityTests(unittest.TestCase):
             footer_bytes=footer_bytes,
         )
         engine.handle_transport_timeout.return_value = []
+        engine.has_session_at.return_value = False
         engine.reliable_timeout_seconds = 60.0
         engine.framed_sender = False
         engine.retransmit_oldest_only = False
@@ -553,41 +554,42 @@ class UdpReliabilityTests(unittest.TestCase):
             server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
         server._engine.handle_transport_timeout.assert_called_once_with(endpoint, session_id)
 
-    def test_unacknowledged_keepalive_is_resent_and_never_times_the_session_out(self) -> None:
-        # AM Beta1 stops polling between a race's finish and the lobby; it ACKs
-        # the keepalive later. An ordinary packet still times the session out.
-        server = self._server()
-        endpoint = Endpoint(host='170.253.44.213', port=2000)
-        session_id = 0x61384AE8
-        self._mark_inbound_active(server, endpoint, 0.0)
-        keepalive = SnapMessage(
-            endpoint=endpoint,
-            type_flags=FLAG_RELIABLE,
-            packet_number=0,
-            command=commands.CMD_ACK,
-            session_id=session_id,
-            sequence_number=7,
-            acknowledge_number=0,
-        )
-        server._track_reliable(keepalive, b'keepalive', 20.0)
+    def test_unacknowledged_keepalive_is_resent_and_times_the_session_out(self) -> None:
+        # Keepalives are resent while within `reliable_timeout_seconds` (so a
+        # live Beta1 client on its results/car-save screen can ACK late within
+        # 300 s), then time the session out instead of flooding a closed port
+        # and pinning a dead NAT mapping for hours.
+        for timeout_seconds in (60.0, 300.0):
+            with self.subTest(timeout_seconds=timeout_seconds):
+                server = self._server()
+                server._engine.reliable_timeout_seconds = timeout_seconds
+                endpoint = Endpoint(host='170.253.44.213', port=2000)
+                session_id = 0x61384AE8
+                self._mark_inbound_active(server, endpoint, 0.0)
+                keepalive = SnapMessage(
+                    endpoint=endpoint,
+                    type_flags=FLAG_RELIABLE,
+                    packet_number=0,
+                    command=commands.CMD_ACK,
+                    session_id=session_id,
+                    sequence_number=7,
+                    acknowledge_number=0,
+                )
+                server._track_reliable(keepalive, b'keepalive', 20.0)
 
-        late = 20.0 + server._engine.reliable_timeout_seconds * 3
-        with patch('opensnap.udp_server.time.monotonic', return_value=late):
-            fake_socket = _FakeSocket()
-            server._retransmit_due(fake_socket)  # type: ignore[arg-type]
-        self.assertEqual(fake_socket.sent, [(b'keepalive', (endpoint.host, endpoint.port))])
-        self.assertIn((endpoint.host, endpoint.port, session_id, 7), server._reliable_pending)
-        server._engine.handle_transport_timeout.assert_not_called()
+                before_timeout = 20.0 + timeout_seconds - 1.0
+                with patch('opensnap.udp_server.time.monotonic', return_value=before_timeout):
+                    fake_socket = _FakeSocket()
+                    server._retransmit_due(fake_socket)  # type: ignore[arg-type]
+                self.assertEqual(fake_socket.sent, [(b'keepalive', (endpoint.host, endpoint.port))])
+                self.assertIn((endpoint.host, endpoint.port, session_id, 7), server._reliable_pending)
+                server._engine.handle_transport_timeout.assert_not_called()
 
-        server._track_reliable(
-            self._reliable_message(endpoint=endpoint, session_id=session_id, sequence_number=8), b'packet', late,
-        )
-        with patch(
-            'opensnap.udp_server.time.monotonic',
-            return_value=late + server._engine.reliable_timeout_seconds + 0.1,
-        ):
-            server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
-        server._engine.handle_transport_timeout.assert_called_once_with(endpoint, session_id)
+                after_timeout = 20.0 + timeout_seconds + 0.1
+                with patch('opensnap.udp_server.time.monotonic', return_value=after_timeout):
+                    server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
+                server._engine.handle_transport_timeout.assert_called_once_with(endpoint, session_id)
+                self.assertEqual(server._reliable_pending, {})
 
     def test_a_longer_plugin_timeout_lets_a_silent_client_ack_late(self) -> None:
         # AM Beta1 does not poll on the results and car save screens: a packet
@@ -723,6 +725,162 @@ class UdpReliabilityTests(unittest.TestCase):
         (sent,) = decode_datagram(owed, endpoint)
         self.assertEqual((sent.sequence_number, sent.acknowledge_number), (134, 138))
         self.assertTrue(sent.type_flags & FLAG_RESPONSE)
+
+    def test_framed_resend_backs_off_after_first_retry_without_affecting_sample(self) -> None:
+        endpoint = Endpoint(host='170.253.44.213', port=2000)
+        session_id = 0x61384AE8
+        server = self._framed_server(endpoint, session_id)
+        self._mark_inbound_active(server, endpoint, 100.0)
+        relay = self._reliable_message(endpoint=endpoint, session_id=session_id, sequence_number=134)
+        server._send_messages(_FakeSocket(), [relay])  # type: ignore[arg-type]
+        self.assertEqual(len(self._pump_at(server, 100.0)), 1)
+
+        pending = server._reliable_pending[(endpoint.host, endpoint.port, session_id, 134)]
+        base_wait = pending.framed_wait
+        # First retry uses exact KAGE SDK wait (`retransmit_attempts == 0`).
+        self.assertAlmostEqual(server._retransmit_wait(pending), base_wait)
+
+        # Just before base_wait: not due yet.
+        with patch('opensnap.udp_server.time.monotonic', return_value=100.0 + base_wait - 0.005):
+            server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
+        self.assertFalse(pending.awaiting_send)
+
+        # At base_wait: first resend is queued and sent, incrementing retransmit_attempts to 1.
+        t1 = 100.0 + base_wait + 0.005
+        with patch('opensnap.udp_server.time.monotonic', return_value=t1):
+            server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
+        self.assertTrue(pending.awaiting_send)
+        self.assertEqual(len(self._pump_at(server, t1) + self._pump_at(server, t1)), 1)
+        self.assertEqual(pending.retransmit_attempts, 1)
+        self.assertAlmostEqual(pending.framed_wait, base_wait)
+        self.assertAlmostEqual(server._retransmit_wait(pending), base_wait + server._BACKOFF_STEP_SECONDS)
+
+        # Second retry waits base_wait + _BACKOFF_STEP_SECONDS (not flat base_wait).
+        with patch('opensnap.udp_server.time.monotonic', return_value=t1 + base_wait + 0.05):
+            server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
+        self.assertFalse(pending.awaiting_send)
+        t2 = t1 + base_wait + server._BACKOFF_STEP_SECONDS + 0.005
+        with patch('opensnap.udp_server.time.monotonic', return_value=t2):
+            server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
+        self.assertTrue(pending.awaiting_send)
+        self.assertEqual(len(self._pump_at(server, t2) + self._pump_at(server, t2)), 1)
+        self.assertEqual(pending.retransmit_attempts, 2)
+
+        # `sample()` ignores resent packets (`retransmit_attempts > 0`), and adjusts on first-try ACK.
+        link = server._framed_links[session_id]
+        ring_before = list(link.adjust_ring)
+        link.sample(pending, 16, t2 + 0.5)
+        self.assertEqual(link.adjust_ring, ring_before)
+
+        fresh_relay = self._reliable_message(endpoint=endpoint, session_id=session_id, sequence_number=135)
+        server._send_messages(_FakeSocket(), [fresh_relay])  # type: ignore[arg-type]
+        self.assertEqual(len(self._pump_at(server, t2 + 1.0) + self._pump_at(server, t2 + 1.0)), 1)
+        fresh_pending = server._reliable_pending[(endpoint.host, endpoint.port, session_id, 135)]
+        self.assertEqual(fresh_pending.retransmit_attempts, 0)
+        link.sample(fresh_pending, 16, t2 + 1.0 + fresh_pending.framed_wait + 0.5)
+        self.assertEqual(link.adjust_ring[0], ring_before[0] + 1)
+
+    def test_framed_keepalive_backs_off_and_times_out_at_300s(self) -> None:
+        endpoint = Endpoint(host='72.223.57.177', port=2000)
+        session_id = 0x85211521
+        server = self._framed_server(endpoint, session_id)
+        server._engine.reliable_timeout_seconds = 300.0
+        self._mark_inbound_active(server, endpoint, 0.0)
+        keepalive = SnapMessage(
+            endpoint=endpoint,
+            type_flags=FLAG_RELIABLE,
+            packet_number=0,
+            command=commands.CMD_ACK,
+            session_id=session_id,
+            sequence_number=8,
+            acknowledge_number=0,
+        )
+        with patch('opensnap.udp_server.time.monotonic', return_value=20.0):
+            server._send_messages(_FakeSocket(), [keepalive])  # type: ignore[arg-type]
+        self.assertEqual(len(self._pump_at(server, 20.0)), 1)
+
+        with patch('opensnap.udp_server.time.monotonic', return_value=319.0):
+            server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
+        server._engine.handle_transport_timeout.assert_not_called()
+
+        with patch('opensnap.udp_server.time.monotonic', return_value=320.1):
+            server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
+        server._engine.handle_transport_timeout.assert_called_once_with(endpoint, session_id)
+        self.assertEqual(server._reliable_pending, {})
+        self.assertNotIn(session_id, server._framed_links)
+
+    def test_framed_move_session_transport_updates_pending_message_endpoint(self) -> None:
+        old = Endpoint(host='170.253.44.213', port=2000)
+        new = Endpoint(host='170.253.44.213', port=1024)
+        session_id = 0x61384AE8
+        server = self._framed_server(old, session_id)
+        self._mark_inbound_active(server, old, 100.0)
+        relay = self._reliable_message(endpoint=old, session_id=session_id, sequence_number=134)
+        server._send_messages(_FakeSocket(), [relay])  # type: ignore[arg-type]
+        self.assertEqual(len(self._pump_at(server, 100.0)), 1)
+
+        # Session migrates to `new`: resends must target `new` and clear `awaiting_send`.
+        server._engine.resolve_session.side_effect = lambda found_at, header_id: Mock(
+            session_id=session_id, endpoint=new, line_speed=7,
+        )
+        server._move_session_transport(old, new, session_id)
+        self._mark_inbound_active(server, new, 101.0)
+        with patch('opensnap.udp_server.time.monotonic', return_value=101.0):
+            server._retransmit_due(_FakeSocket())  # type: ignore[arg-type]
+        pending = server._reliable_pending[(new.host, new.port, session_id, 134)]
+        self.assertTrue(pending.awaiting_send)
+        self.assertEqual(pending.message.endpoint, new)
+
+        fake_socket = _FakeSocket()
+        for _ in range(2):
+            server._next_frame_at = 0.0
+            with patch('opensnap.udp_server.time.monotonic', return_value=101.1):
+                server._pump_framed_links(fake_socket)  # type: ignore[arg-type]
+        self.assertEqual([target for _, target in fake_socket.sent], [(new.host, new.port)])
+        self.assertFalse(pending.awaiting_send)
+        self.assertEqual(pending.retransmit_attempts, 1)
+
+    def test_superseded_session_pending_at_reused_nat_port_is_dropped_without_killing_new_session(self) -> None:
+        # Console A moved to port 2001 (keeping a live framed link there) while
+        # Console B now occupies port 2000; dropping A's obsolete pending packet
+        # at port 2000 must preserve B's transport runtime AND A's framed link.
+        old_endpoint = Endpoint(host='72.223.57.177', port=2000)
+        moved_endpoint = Endpoint(host='72.223.57.177', port=2001)
+        old_session_id = 0x85211521
+        new_session_id = 0xE18C1DF9
+        server = self._framed_server(moved_endpoint, old_session_id)
+        server._engine.resolve_session.side_effect = lambda ep, sid: (
+            Mock(room_id=1, endpoint=moved_endpoint, session_id=old_session_id, line_speed=7)
+            if sid == old_session_id
+            else Mock(room_id=1, endpoint=old_endpoint, session_id=new_session_id, line_speed=7)
+        )
+        server._engine.has_session_at.side_effect = lambda ep: ep in (old_endpoint, moved_endpoint)
+        server._footer_bytes_by_endpoint[(old_endpoint.host, old_endpoint.port)] = FOOTER_BYTES_KAGE
+        self._mark_inbound_active(server, old_endpoint, 10.0)
+        # Console A has an active framed link at its new port and an obsolete pending at port 2000.
+        server._send_messages(
+            _FakeSocket(),
+            [self._reliable_message(endpoint=moved_endpoint, session_id=old_session_id, sequence_number=2)],
+        )  # type: ignore[arg-type]
+        server._track_reliable(
+            self._reliable_message(endpoint=old_endpoint, session_id=old_session_id, sequence_number=1),
+            b'old-packet',
+            0.0,
+        )
+
+        with patch('opensnap.udp_server.time.monotonic', return_value=100.0):
+            fake_socket = _FakeSocket()
+            server._retransmit_due(fake_socket)  # type: ignore[arg-type]
+
+        self.assertEqual(fake_socket.sent, [])
+        self.assertNotIn((old_endpoint.host, old_endpoint.port, old_session_id, 1), server._reliable_pending)
+        server._engine.handle_transport_timeout.assert_not_called()
+        # Console B's runtime state at port 2000 survived.
+        self.assertEqual(server._footer_bytes_by_endpoint[(old_endpoint.host, old_endpoint.port)], FOOTER_BYTES_KAGE)
+        self.assertEqual(server._last_inbound_at_by_endpoint[(old_endpoint.host, old_endpoint.port)], 10.0)
+        # Console A's live framed link at port 2001 survived.
+        self.assertIn(old_session_id, server._framed_links)
+        self.assertEqual(server._framed_links[old_session_id].endpoint, moved_endpoint)
 
     @staticmethod
     def _framed_ack(endpoint: Endpoint, session_id: int, acknowledge_number: int) -> SnapMessage:

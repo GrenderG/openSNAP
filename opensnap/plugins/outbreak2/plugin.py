@@ -171,7 +171,6 @@ class Outbreak2Plugin(GamePlugin):
         self._online_players = context.online_players
         self._online_players.clear(GAME)
         router.register(commands.CMD_LOGIN_TO_KICS, self._tracking_rooms(self._handle_login_to_kics))
-        router.register(commands.CMD_LOGOUT_CLIENT, self._tracking_rooms(self._handle_logout))
         router.register(commands.CMD_QUERY_AREA, self._handle_query_area)
         router.register(commands.CMD_QUERY_ATTRIBUTE, self._handle_query_attribute)
         router.register(commands.CMD_QUERY_USER, self._handle_query_user)
@@ -223,14 +222,6 @@ class Outbreak2Plugin(GamePlugin):
         if session is not None:
             self._online_players.login(GAME, session)
         return responses
-
-    def _handle_logout(self, context: HandlerContext, message: SnapMessage) -> list[SnapMessage]:
-        session = resolve_session(context, message, _LOGGER)
-        if session is None:
-            return []
-        messages = self._leave_room(context, session) + self._leave_area(context, session)
-        self._forget_player(session.session_id)
-        return messages
 
     # Areas.
 

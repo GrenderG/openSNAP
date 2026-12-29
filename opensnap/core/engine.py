@@ -38,8 +38,9 @@ class EngineResult:
 
     messages: list[SnapMessage]
     errors: list[str]
-    # Sessions whose client restarted its reliable numbering (KICS login): the
-    # transport drops what it still has pending or deferred for them.
+    # Sessions whose transport reliable state must be dropped (KICS login
+    # restarting reliable numbering, an older session superseded at the same
+    # endpoint, or a clean logout).
     reliable_restarts: list[tuple[Endpoint, int]] = field(default_factory=list)
     # Sessions whose client now sends from a new port of the same host (NAT
     # mapping changed): (old endpoint, new endpoint, session id).
@@ -285,13 +286,44 @@ class SnapProtocolEngine:
                 errors.append(detail)
                 continue
 
+            previous_at_endpoint = (
+                self._sessions.get_by_endpoint(message.endpoint)
+                if message.command in (commands.CMD_LOGIN_CLIENT, commands.CMD_LOGIN_TO_KICS)
+                else None
+            )
+            previous_handoff_serial = (
+                None if previous_at_endpoint is None else previous_at_endpoint.handoff_serial
+            )
+            logout_session_id = (
+                message.session_id
+                if message.command == commands.CMD_LOGOUT_CLIENT and self._sessions.get(message.session_id) is not None
+                else None
+            )
             try:
                 produced = self._router.dispatch(self._context, message)
                 outbound.extend(produced)
-                if message.command == commands.CMD_LOGIN_TO_KICS:
-                    restarted = self._sessions.get_by_endpoint(message.endpoint)
-                    if restarted is not None:
-                        reliable_restarts.append((message.endpoint, restarted.session_id))
+                restarted_ids: list[int] = []
+                if message.command in (commands.CMD_LOGIN_CLIENT, commands.CMD_LOGIN_TO_KICS):
+                    current_at_endpoint = self._sessions.get_by_endpoint(message.endpoint)
+                    changed = (
+                        previous_at_endpoint is None
+                        or current_at_endpoint is None
+                        or current_at_endpoint.session_id != previous_at_endpoint.session_id
+                        or current_at_endpoint.handoff_serial != previous_handoff_serial
+                    )
+                    if previous_at_endpoint is not None and changed:
+                        restarted_ids.append(previous_at_endpoint.session_id)
+                    if current_at_endpoint is not None and (
+                        (message.command == commands.CMD_LOGIN_TO_KICS and produced)
+                        or (message.command == commands.CMD_LOGIN_CLIENT and changed)
+                    ):
+                        if current_at_endpoint.session_id not in restarted_ids:
+                            restarted_ids.append(current_at_endpoint.session_id)
+                if logout_session_id is not None and self._sessions.get(logout_session_id) is None:
+                    if logout_session_id not in restarted_ids:
+                        restarted_ids.append(logout_session_id)
+                for restarted_id in restarted_ids:
+                    reliable_restarts.append((message.endpoint, restarted_id))
                 self._logger.debug(
                     'Handler for command 0x%02x produced %d outbound message(s).',
                     message.command,
@@ -359,7 +391,8 @@ class SnapProtocolEngine:
 
         At most one per silence: a new one only after the client sent
         something (its ACK included) since the last. An unacknowledged one is
-        resent by the transport and never times the session out by itself.
+        resent by the transport and times the session out after
+        `reliable_timeout_seconds` like any other reliable packet.
         """
 
         assert self._plugin is not None
@@ -421,8 +454,8 @@ class SnapProtocolEngine:
     def handle_transport_timeout(self, endpoint: Endpoint, session_id: int) -> list[SnapMessage]:
         """Tear down one timed-out session and return any cleanup callbacks."""
 
-        session = self.resolve_session(endpoint, session_id)
-        if session is None:
+        session = self._sessions.get(session_id)
+        if session is None or session.endpoint != endpoint:
             return []
 
         self._logger.warning(
@@ -444,7 +477,10 @@ class SnapProtocolEngine:
             self._rooms.leave(session.room_id, session.session_id)
 
         self._sessions.remove(session.session_id)
-        self._handoffs.remove(session.handoff_serial)
+        # A bootstrap session ends once the client moves to the game server;
+        # its handoff stays in shared storage for the game server's KICS logins.
+        if self._role != 'bootstrap':
+            self._handoffs.remove(session.handoff_serial)
         return messages
 
     def has_session_at(self, endpoint: Endpoint) -> bool:
@@ -523,10 +559,17 @@ class SnapProtocolEngine:
             message.session_id = session.session_id
 
     def _handle_logout(self, context: HandlerContext, message: SnapMessage) -> list[SnapMessage]:
-        """Handle `kkLogout` as a no-op, matching observed game behavior."""
+        """Handle `kkLogout` / `kkLogoutClient`: no reply, end the session as a timeout does.
 
-        del context, message
-        return []
+        Every served SDK closes its UDP socket right after sending logout, so
+        keeping the session around would only emit keepalives to a closed port.
+        """
+
+        del context
+        session = self._sessions.get(message.session_id)
+        if session is None or session.endpoint != message.endpoint:
+            return []
+        return self._end_session(session)
 
     def _transport_ack(self, message: SnapMessage) -> SnapMessage:
         """Bare transport ACK for one reliable request that is not handled now."""

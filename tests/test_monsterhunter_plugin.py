@@ -606,8 +606,18 @@ class MonsterHunterFlowTests(unittest.TestCase):
         notices = [message for message in messages if message.command == commands.CMD_LEAVE]
         self.assertEqual([notice.endpoint for notice in notices], [host[0]])
         self.assertEqual(notices[0].payload, struct.pack('>L', guest[1]))
+        # No Town directory update or other packet is sent back to the departing client.
+        self.assertFalse([message for message in messages if message.endpoint == guest[0]])
         self.assertNotIn(guest[1], self._roster(host, town_id))
-        self.assertEqual(self.engine._sessions.get(guest[1]).lobby_id, 0)  # noqa: SLF001
+        self.assertIsNone(self.engine._sessions.get(guest[1]))  # noqa: SLF001
+        now = self.engine._clock()  # noqa: SLF001
+        self.engine._clock = lambda: now + 30.0  # noqa: SLF001
+        self.assertFalse([m for m in self.engine.tick() if m.session_id == guest[1]])
+
+        # Transport timeout of the last resident sends no Town delete back to its closed port.
+        with self.assertLogs('opensnap.engine', 'WARNING'):
+            timed_out = self.engine.handle_transport_timeout(*host)
+        self.assertFalse([message for message in timed_out if message.endpoint == host[0]])
 
     def test_plain_leave_announces_departure_and_unlists(self) -> None:
         town_id = self._town_with_residents()

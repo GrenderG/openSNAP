@@ -197,8 +197,8 @@ class SnapUdpServer:
       defers newer reliable work behind that window instead of emitting it
       immediately.
     - If the peer sends nothing for the game's `reliable_timeout_seconds`
-      while it owes the ACK of a packet other than a keepalive (counted from
-      that packet's first send), the server treats that as a transport
+      while it owes the ACK of a reliable packet (keepalives included, counted
+      from that packet's first send), the server treats that as a transport
       timeout and asks the engine/plugin to clean up the timed-out session.
     - If the session is already gone by the time retransmit logic runs, the
       server immediately clears the stale pending state instead of retrying
@@ -416,7 +416,10 @@ class SnapUdpServer:
         """Return how long one pending reliable waits after its last send."""
 
         if pending.message is not None:
-            return pending.framed_wait
+            # First retry keeps the exact KAGE SDK wait (`sample()` only reads
+            # `framed_wait` when `retransmit_attempts == 0`); later retries back
+            # off linearly so a silent client is not flooded over a 300 s window.
+            return pending.framed_wait + self._BACKOFF_STEP_SECONDS * pending.retransmit_attempts
         # Unlike the client, which freezes the estimate into each send's wait
         # (`0x001fe5f0`), this reads the current one. Neither the client's
         # MAX_RETRIES cap (error 300, `0x001fd358`) nor its login timeout
@@ -576,7 +579,7 @@ class SnapUdpServer:
                 continue
             if self._drop_missing_session_pending(pending):
                 continue
-            if not self._is_keepalive(pending) and self._peer_is_inactive(pending, now):
+            if self._peer_is_inactive(pending, now):
                 self._timeout_session(udp_socket, pending)
                 continue
             if oldest_only:
@@ -627,32 +630,20 @@ class SnapUdpServer:
         """Drop reliable transport state for sessions that no longer exist or left that endpoint.
 
         A packet still pending at an endpoint its session no longer uses (a
-        failed login's answer after a new login from another port) is
-        obsolete; timing it out would end the session's new login.
+        failed login's answer after a new login from another port, or an older
+        session superseded on the same NAT port) is obsolete; timing it out
+        would end the session's new login or the newer session at that endpoint.
         """
 
         session = self._engine.resolve_session(pending.endpoint, pending.session_id)
-        if session is None or session.endpoint != pending.endpoint:
+        if session is None or session.session_id != pending.session_id or session.endpoint != pending.endpoint:
             self._clear_session_pending(pending.endpoint, pending.session_id)
             self._clear_session_deferred(pending.endpoint, pending.session_id)
-            self._clear_session_runtime(pending.endpoint)
+            if not self._engine.has_session_at(pending.endpoint):
+                self._clear_session_runtime(pending.endpoint)
             return True
 
         return False
-
-    @staticmethod
-    def _is_keepalive(pending: _ReliablePending) -> bool:
-        """Whether this is a keepalive (reliable command 0, see `GamePlugin.keepalive_interval_seconds`).
-
-        A client that stops polling the network (AM Beta1 between a race's
-        finish and its return to the lobby: `race_finish_func` clears the
-        receive flag polled by `flmwVSyncCallback`, `SLUS_204.98` 0x001f8694 /
-        0x0013dfd0) ACKs it only later; it is resent until then, as dropping it
-        would leave a gap in the client's receive window, and never ends the
-        session itself.
-        """
-
-        return pending.command == commands.CMD_ACK
 
     def _peer_is_inactive(self, pending: _ReliablePending, now: float) -> bool:
         """Whether the peer stayed silent for the whole timeout while it owed an ACK for this packet.
@@ -707,6 +698,8 @@ class SnapUdpServer:
         for key in [key for key in self._reliable_pending if key[:3] == (old.host, old.port, session_id)]:
             pending = self._reliable_pending.pop(key)
             pending.endpoint = new
+            if pending.message is not None:
+                pending.message = replace(pending.message, endpoint=new)
             # Due at once: the receive loop's resend pass right after this sends it.
             pending.last_sent_at = float('-inf')
             self._reliable_pending[(new.host, new.port, session_id, key[3])] = pending
@@ -721,7 +714,8 @@ class SnapUdpServer:
             for entry in link.queue:
                 entry[0].endpoint = new
         rtt_estimate = self._rtt_estimate_by_endpoint.get((old.host, old.port))
-        self._clear_session_runtime(old)
+        if not self._engine.has_session_at(old):
+            self._clear_session_runtime(old)
         if rtt_estimate is not None:
             self._rtt_estimate_by_endpoint.setdefault((new.host, new.port), rtt_estimate)
 
@@ -733,7 +727,9 @@ class SnapUdpServer:
         """Remove deferred reliable packets for one endpoint/session."""
 
         self._deferred_reliable.pop((endpoint.host, endpoint.port, session_id), None)
-        self._framed_links.pop(session_id, None)
+        link = self._framed_links.get(session_id)
+        if link is not None and link.endpoint == endpoint:
+            self._framed_links.pop(session_id, None)
 
     def _forget_idle_endpoints(self, now: float) -> None:
         """Drop transport state of endpoints silent past the timeout that no session uses.
@@ -781,9 +777,10 @@ class SnapUdpServer:
 
         self._clear_session_pending(pending.endpoint, pending.session_id)
         self._clear_session_deferred(pending.endpoint, pending.session_id)
-        self._clear_session_runtime(pending.endpoint)
 
         cleanup_messages = self._engine.handle_transport_timeout(pending.endpoint, pending.session_id)
+        if not self._engine.has_session_at(pending.endpoint):
+            self._clear_session_runtime(pending.endpoint)
         if cleanup_messages:
             self._send_messages(udp_socket, cleanup_messages)
 

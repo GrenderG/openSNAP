@@ -2841,7 +2841,7 @@ class EngineFlowTests(unittest.TestCase):
         self.assertFalse(engine.handle_datagram(_encode(relogin), guest).errors)
         self.assertEqual(announced(), ['**test2** created room **club**.'])  # , '**test2** left room **club**.'
 
-    def test_logout_from_a_room_notifies_the_host_and_keeps_the_session(self) -> None:
+    def test_logout_from_a_room_notifies_the_host_and_ends_the_session(self) -> None:
         # Error exits (`To_ErrorLogOut`, `to_net_warning`) log out without a room leave.
         config = self._config
         engine = SnapProtocolEngine(config=config, plugin=AutoModellistaPlugin())
@@ -2853,6 +2853,21 @@ class EngineFlowTests(unittest.TestCase):
         _join_lobby(engine, guest_endpoint, guest_session, lobby_id=1, sequence=3)
         room_id = _create_room(engine, host_endpoint, host_session, sequence=4, room_name='logout-room')
         _join_room(engine, guest_endpoint, guest_session, room_id=room_id, sequence=4)
+
+        # A spoofed logout from another host/endpoint cannot end the victim's session.
+        spoof_endpoint = Endpoint(host='198.51.100.77', port=2000)
+        spoof = SnapMessage(
+            endpoint=spoof_endpoint, type_flags=0x3000, packet_number=0, command=commands.CMD_LOGOUT_CLIENT,
+            session_id=guest_session, sequence_number=0, acknowledge_number=0,
+        )
+        spoof_result = engine.handle_datagram(_encode(spoof), spoof_endpoint)
+        self.assertEqual(spoof_result.messages, [])
+        self.assertEqual(spoof_result.reliable_restarts, [])
+        self.assertIsNotNone(engine._sessions.get(guest_session))  # noqa: SLF001
+
+        # A stale-endpoint timeout cannot end a session bound to a different endpoint.
+        self.assertEqual(engine.handle_transport_timeout(Endpoint(host='127.0.0.1', port=59999), guest_session), [])
+        self.assertIsNotNone(engine._sessions.get(guest_session))  # noqa: SLF001
 
         logout = SnapMessage(
             endpoint=guest_endpoint, type_flags=0xB000, packet_number=0, command=commands.CMD_LOGOUT_CLIENT,
@@ -2866,11 +2881,15 @@ class EngineFlowTests(unittest.TestCase):
         room = engine._rooms.get(room_id)  # noqa: SLF001
         assert room is not None
         self.assertEqual(room.members, {host_session})
-        guest = engine._sessions.get(guest_session)  # noqa: SLF001
-        assert guest is not None
-        self.assertEqual((guest.room_id, guest.lobby_id), (0, 0))
+        self.assertIsNone(engine._sessions.get(guest_session))  # noqa: SLF001
+        self.assertIn((guest_endpoint, guest_session), result.reliable_restarts)
 
-        # The normal exit has already left the room and lobby: nothing to send.
+        # A logged-out session receives no keepalives on later ticks.
+        now = engine._clock()  # noqa: SLF001
+        engine._clock = lambda: now + 30.0  # noqa: SLF001
+        self.assertFalse([m for m in engine.tick() if m.session_id == guest_session])
+
+        # A duplicate or subsequent logout after the session ended is a no-op.
         again = replace(logout, sequence_number=6)
         self.assertEqual(engine.handle_datagram(_encode(again), guest_endpoint).messages, [])
 

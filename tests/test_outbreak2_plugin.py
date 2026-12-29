@@ -544,7 +544,20 @@ class Outbreak2LobbyTests(unittest.TestCase):
         self._join_room(guest, room_id)
         self._join_room(watcher, room_id)
 
-        logout = self._send(guest, commands.CMD_LOGOUT_CLIENT, b'', FLAG_CHANNEL_BITS)
+        logout_msg = SnapMessage(
+            endpoint=guest[0],
+            type_flags=FLAG_CHANNEL_BITS,
+            packet_number=0,
+            command=commands.CMD_LOGOUT_CLIENT,
+            session_id=guest[1],
+            sequence_number=0,
+            acknowledge_number=0,
+        )
+        logout_result = self.engine.handle_datagram(encode_messages([logout_msg]), guest[0])
+        logout = logout_result.messages
+        self.assertIn(guest, logout_result.reliable_restarts)
+        self.assertIsNone(self.engine._sessions.get(guest[1]))  # noqa: SLF001
+        self.assertFalse([m for m in logout if m.endpoint == guest[0]])
         # Room leave callbacks (slot 6); the Area leave (slot 7) travels on the lobby channel.
         leaves = [message for message in logout
                   if message.command == commands.CMD_LEAVE and message.type_flags & FLAG_CHANNEL_BITS == FLAG_ROOM]
@@ -552,6 +565,9 @@ class Outbreak2LobbyTests(unittest.TestCase):
         self.assertTrue(all(message.payload == struct.pack('>L', guest[1]) for message in leaves))
         self.assertTrue(all(message.type_flags & FLAG_RELIABLE for message in leaves))
         self.assertEqual(sorted(self._roster(host, room_id)), sorted([host[1], watcher[1]]))
+        now = self.engine._clock()  # noqa: SLF001
+        self.engine._clock = lambda: now + 30.0  # noqa: SLF001
+        self.assertFalse([m for m in self.engine.tick() if m.session_id == guest[1]])
 
         with self.assertLogs('opensnap.engine', 'WARNING'):
             timeout = self.engine.handle_transport_timeout(*watcher)

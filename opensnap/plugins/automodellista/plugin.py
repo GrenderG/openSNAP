@@ -111,7 +111,6 @@ class AutoModellistaPlugin(GamePlugin):
         router.register(commands.CMD_CHANGE_USER_STATUS, self._handle_change_user_status)
         router.register(commands.CMD_CHANGE_USER_PROPERTY, self._handle_change_user_property)
         router.register(commands.CMD_CHANGE_ATTRIBUTE, self._handle_change_attribute)
-        router.register(commands.CMD_LOGOUT_CLIENT, self._handle_logout)
 
     def on_tick(self, context: HandlerContext) -> list[SnapMessage]:
         """Drop post-game state of rooms that closed on a path that didn't reset it."""
@@ -153,24 +152,6 @@ class AutoModellistaPlugin(GamePlugin):
             recipients=recipients,
             type_flags=self.room_callback_flags,
         )
-
-    def _handle_logout(self, context: HandlerContext, message: SnapMessage) -> list[SnapMessage]:
-        """Handle `kkLogoutClient`: no reply, the same room cleanup as a timeout.
-
-        The normal exit leaves the room and lobby first, but the error exits
-        log out from wherever the client is: `To_ErrorLogOut` (e.g. from
-        `Check_CallBackWait`) and `to_net_warning` (races, network select)
-        reach `cpnLogoutLobbyServer` -> `kkLogoutClient` without a room leave
-        (Beta1 `0x0035df80`). The session is kept, as by the core handler.
-        """
-
-        session = resolve_session(context, message, _LOGGER)
-        if session is None:
-            return []
-        callbacks = self.on_session_timeout(context, session)
-        context.sessions.set_room(session.session_id, 0)
-        context.sessions.set_lobby(session.session_id, 0)
-        return callbacks
 
     def _handle_query_lobbies(self, context: HandlerContext, message: SnapMessage) -> list[SnapMessage]:
         entries = []

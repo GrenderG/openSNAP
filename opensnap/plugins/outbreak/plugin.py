@@ -147,7 +147,6 @@ class OutbreakPlugin(GamePlugin):
     def register_handlers(self, router: CommandRouter, context: HandlerContext) -> None:
         self._directory = self._read_directory()
         router.register(commands.CMD_LOGIN_TO_KICS, self._tracking_rooms(self._handle_login_to_kics))
-        router.register(commands.CMD_LOGOUT_CLIENT, self._tracking_rooms(self._handle_logout))
         router.register(commands.CMD_QUERY_AREA, self._handle_query_area)
         router.register(commands.CMD_QUERY_ATTRIBUTE, self._handle_query_attribute)
         router.register(commands.CMD_QUERY_GAME_ROOMS, self._handle_query_game_rooms)
@@ -200,15 +199,6 @@ class OutbreakPlugin(GamePlugin):
             profile=profile if len(profile) == PROFILE_SIZE else bytes(PROFILE_SIZE),
         )
         return responses
-
-    def _handle_logout(self, context: HandlerContext, message: SnapMessage) -> list[SnapMessage]:
-        session = resolve_session(context, message, _LOGGER)
-        if session is None:
-            return []
-        messages = self._leave_room(context, session)
-        context.sessions.set_lobby(session.session_id, 0)
-        self._forget_player(session.session_id)
-        return messages
 
     # Areas.
 

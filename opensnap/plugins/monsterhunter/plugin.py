@@ -173,7 +173,6 @@ class MonsterHunterPlugin(GamePlugin):
         self._online_players = context.online_players
         self._online_players.clear(self.profile.identifier)
         router.register(commands.CMD_LOGIN_TO_KICS, self._tracking_towns(self._handle_login_to_kics))
-        router.register(commands.CMD_LOGOUT_CLIENT, self._tracking_towns(self._handle_logout))
         router.register(commands.CMD_QUERY_AREA, self._handle_query_area)
         router.register(commands.CMD_QUERY_ATTRIBUTE, self._handle_query_attribute)
         router.register(commands.CMD_QUERY_GAME_ROOMS, self._handle_query_game_rooms)
@@ -241,6 +240,7 @@ class MonsterHunterPlugin(GamePlugin):
 
         before = self._listed_towns(context)
         messages = self._detach(context, session, keep_town_listing=False)
+        context.sessions.set_lobby(session.session_id, 0)
         self._forget_player(session.session_id)
         return messages + self._town_directory_updates(context, before)
 
@@ -285,22 +285,6 @@ class MonsterHunterPlugin(GamePlugin):
             self._players.setdefault(session.session_id, _Player(session_id=session.session_id))
             self._online_players.login(self.profile.identifier, session)
         return responses
-
-    def _handle_logout(self, context: HandlerContext, message: SnapMessage) -> list[SnapMessage]:
-        """Handle `kkLogout`: no reply to the client, leave callbacks to its Town.
-
-        The client's logout (`0x0061d550`, `0x0061d5c0` -> `kkLogout`) leaves
-        no room first, so a hunter logging out in a Town is only removed from
-        the other members' lists by the server's room leave callbacks.
-        """
-
-        session = resolve_session(context, message, _LOGGER)
-        if session is None:
-            return []
-        callbacks = self._detach(context, session, keep_town_listing=False)
-        context.sessions.set_lobby(session.session_id, 0)
-        self._forget_player(session.session_id)
-        return callbacks
 
     @property
     def directory(self) -> Directory:
@@ -979,7 +963,7 @@ class MonsterHunterPlugin(GamePlugin):
             )
             for area_id, command, payload in events
             for member in context.sessions.list_lobby_members(area_id)
-            if not self._in_started_quest(context, member)
+            if member.session_id in self._players and not self._in_started_quest(context, member)
         ]
 
     @staticmethod

@@ -342,6 +342,30 @@ class OutbreakLobbyTests(OutbreakEngineHarness):
         created = self._send(guest, commands.CMD_CREATE_GAME_ROOM, _create_payload(), LOBBY_FLAGS)
         self.assertTrue(self._to(created, host, commands.CMD_CREATE_GAME_ROOM))
 
+    def test_logout_ends_session_clears_reliables_and_stops_keepalives(self) -> None:
+        host, guest, watcher = self.players
+        room_id = self._create_room(host)
+        self._send(guest, commands.CMD_JOIN, _join_payload(room_id))
+
+        logout = SnapMessage(
+            endpoint=guest[0],
+            type_flags=FLAG_CHANNEL_BITS,
+            packet_number=0,
+            command=commands.CMD_LOGOUT_CLIENT,
+            session_id=guest[1],
+            sequence_number=0,
+            acknowledge_number=0,
+        )
+        result = self.engine.handle_datagram(encode_messages([logout]), guest[0])
+        self.assertFalse(result.errors)
+        self.assertIn(guest, result.reliable_restarts)
+        self.assertIsNone(self.engine._sessions.get(guest[1]))  # noqa: SLF001
+        self.assertFalse([m for m in result.messages if m.endpoint == guest[0]])
+        self.assertTrue(self._to(result.messages, watcher, commands.CMD_CREATE_GAME_ROOM))
+        now = self.engine._clock()  # noqa: SLF001
+        self.engine._clock = lambda: now + 30.0  # noqa: SLF001
+        self.assertFalse([m for m in self.engine.tick() if m.session_id == guest[1]])
+
     def test_scenario_start_is_announced_once_per_launch(self) -> None:
         dispatcher = RecordingDispatcher()
         self.plugin.attach_webhooks(dispatcher)

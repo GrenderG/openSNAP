@@ -10,7 +10,7 @@ from opensnap.core.engine import SnapProtocolEngine
 from opensnap.plugins.automodellista import AutoModellistaPlugin
 from opensnap.protocol import commands
 from opensnap.protocol.codec import encode_messages
-from opensnap.protocol.constants import FLAG_CHANNEL_BITS
+from opensnap.protocol.constants import FLAG_CHANNEL_BITS, FLAG_RELIABLE
 from opensnap.protocol.fields import get_u32
 from opensnap.protocol.models import Endpoint, SnapMessage
 from tests.support import (
@@ -175,6 +175,101 @@ class ServerRoleTests(unittest.TestCase):
         game.handle_transport_timeout(endpoint, session_id)
 
         self.assertTrue(game.handle_datagram(_encode(kics), endpoint).messages)
+
+    def test_bootstrap_transport_timeout_keeps_handoff_for_repeated_kics(self) -> None:
+        # SWAN clients leave bootstrap's reliable 0x2d unacknowledged when they
+        # switch target port to the game server; timing out the bootstrap
+        # session 60 s later must not delete the shared handoff needed for
+        # repeated KICS logins (such as Monster Hunter Land switching).
+        bootstrap = SnapProtocolEngine(config=self._config, role='bootstrap')
+        game = SnapProtocolEngine(config=self._config, plugin=AutoModellistaPlugin(), role='game')
+        endpoint = Endpoint(host='198.51.100.8', port=2000)
+
+        request = _login_request(endpoint, login_client_payload(b'test'))
+        challenge = bootstrap.handle_datagram(_encode(request), endpoint)
+        self.assertTrue(challenge.messages)
+        session_id = challenge.messages[0].session_id
+
+        answer = _build_valid_bootstrap_check_payload(self._config.server.bootstrap_key, login_proof('test'))
+        check = replace(
+            request,
+            type_flags=FLAG_CHANNEL_BITS | FLAG_RELIABLE,
+            command=commands.CMD_BOOTSTRAP_LOGIN_SWAN_CHECK,
+            session_id=session_id,
+            sequence_number=1,
+            payload=answer,
+        )
+        success = bootstrap.handle_datagram(_encode(check), endpoint)
+        self.assertEqual([m.command for m in success.messages], [commands.CMD_BOOTSTRAP_LOGIN_SUCCESS])
+
+        kics = replace(request, command=commands.CMD_LOGIN_TO_KICS, payload=kics_login_payload('test'))
+        self.assertTrue(game.handle_datagram(_encode(kics), endpoint).messages)
+
+        # Bootstrap times out its unacked 0x2d after 60 s.
+        bootstrap.handle_transport_timeout(endpoint, session_id)
+        self.assertIsNone(bootstrap._sessions.get(session_id))  # noqa: SLF001
+
+        # Repeated KICS on the game server still finds the valid handoff.
+        self.assertTrue(game.handle_datagram(_encode(kics), endpoint).messages)
+
+    def test_bootstrap_reused_nat_port_restarts_superseded_session_reliables(self) -> None:
+        create_accounts(self._config, 'second')
+        bootstrap = SnapProtocolEngine(config=self._config, role='bootstrap')
+        endpoint = Endpoint(host='198.51.100.9', port=2000)
+
+        first = bootstrap.handle_datagram(_encode(_login_request(endpoint, login_client_payload(b'test'))), endpoint)
+        first_session_id = first.messages[0].session_id
+
+        second = bootstrap.handle_datagram(_encode(_login_request(endpoint, login_client_payload(b'second'))), endpoint)
+        second_session_id = second.messages[0].session_id
+        self.assertNotEqual(first_session_id, second_session_id)
+        self.assertIn((endpoint, first_session_id), second.reliable_restarts)
+
+        # Timing out the superseded session id must not end the new session on the same endpoint.
+        bootstrap.handle_transport_timeout(endpoint, first_session_id)
+        self.assertIsNotNone(bootstrap._sessions.get(second_session_id))  # noqa: SLF001
+
+        # Re-logging in as the same account from a new port also restarts its reliables
+        # (and repeating from the same port does not duplicate reliable_restarts).
+        new_port = Endpoint(host='198.51.100.9', port=1024)
+        moved = bootstrap.handle_datagram(_encode(_login_request(new_port, login_client_payload(b'second'))), new_port)
+        self.assertEqual(moved.reliable_restarts, [(new_port, second_session_id)])
+        same_port = bootstrap.handle_datagram(_encode(_login_request(new_port, login_client_payload(b'second'))), new_port)
+        self.assertEqual(same_port.reliable_restarts, [(new_port, second_session_id)])
+
+    def test_game_kics_superseding_and_failure_reliable_restarts(self) -> None:
+        create_accounts(self._config, 'second')
+        bootstrap = SnapProtocolEngine(config=self._config, role='bootstrap')
+        game = SnapProtocolEngine(config=self._config, plugin=AutoModellistaPlugin(), role='game')
+        endpoint = Endpoint(host='198.51.100.10', port=2000)
+
+        bootstrap.handle_datagram(_encode(_login_request(endpoint, login_client_payload(b'test'))), endpoint)
+        kics_first = replace(_login_request(endpoint, kics_login_payload('test')), command=commands.CMD_LOGIN_TO_KICS)
+        first = game.handle_datagram(_encode(kics_first), endpoint)
+        first_sid = first.messages[0].session_id
+        self.assertEqual(first.reliable_restarts, [(endpoint, first_sid)])
+
+        # Fresh bootstrap handoff for the same account on the same endpoint: single entry, no duplicate.
+        bootstrap.handle_datagram(_encode(_login_request(endpoint, login_client_payload(b'test'))), endpoint)
+        relogin = game.handle_datagram(_encode(kics_first), endpoint)
+        self.assertEqual(relogin.reliable_restarts, [(endpoint, first_sid)])
+
+        # Rejected KICS login (bad proof) on an occupied endpoint must not drop existing reliables.
+        bad = bytearray(kics_login_payload('second'))
+        bad[0x28:0x48] = b'\x00' * 32
+        rejected = game.handle_datagram(
+            _encode(replace(_login_request(endpoint, bytes(bad)), command=commands.CMD_LOGIN_TO_KICS)),
+            endpoint,
+        )
+        self.assertEqual(rejected.messages, [])
+        self.assertEqual(rejected.reliable_restarts, [])
+
+        # Legitimate KICS for another account superseding the endpoint restarts both old and new sessions.
+        bootstrap.handle_datagram(_encode(_login_request(endpoint, login_client_payload(b'second'))), endpoint)
+        kics_second = replace(_login_request(endpoint, kics_login_payload('second')), command=commands.CMD_LOGIN_TO_KICS)
+        second = game.handle_datagram(_encode(kics_second), endpoint)
+        second_sid = second.messages[0].session_id
+        self.assertEqual(second.reliable_restarts, [(endpoint, first_sid), (endpoint, second_sid)])
 
     def test_bootstrap_role_rejects_game_only_login_to_kics_handler(self) -> None:
         engine = SnapProtocolEngine(config=self._config, role='bootstrap')
